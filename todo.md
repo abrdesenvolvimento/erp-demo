@@ -11,7 +11,9 @@
 - [x] Criar migração estritamente aditiva de marco e confirmação por administrador; sem dados financeiros alterados.
 - [x] Acrescentar destaque da venda/pedido, empresa, canal/plataforma armazenada, valor, data e acumulado antes/depois. Atribuição determinística pela ordem de registro, não por última data ou ID arbitrário; implantação identificada honestamente.
 - [x] Acionar detecção nativa após venda regular, fechamento Salão, importação individual iFood e aprovação de implantação, independente de administrador conectado. Snapshot v2 em JSON, sem migração adicional. Falha opcional não invalida operação; consulta protegida pode recuperar alcance.
-- [x] Validar cálculo, concorrência, registro sem administrador conectado, confirmação posterior em 2027, cobertura empresarial/filiais e regressões: 732 testes focados em 30 arquivos aprovados. SQL real CTE/window validado somente por SELECT.
+- [x] Validar cálculo, concorrência, registro sem administrador conectado, confirmação posterior em 2027, cobertura empresarial/filiais e regressões: 759 testes focados em 31 arquivos aprovados. SQL real CTE/window validado somente por SELECT.
+- [x] Personalizar o aviso com logo ABRWF original, petróleo/verde/dourado/creme, acumulado maior, painel da venda e botão Entendido em largura total; estático, desktop/celular conferidos.
+- [x] Reforçar somente ADM na tela pela identidade auth.me, cargo global, bloqueio e vínculos nas duas empresas; proteção backend preservada e SQL real validado com 17 testes em memória. QA operacional fictício: zero polls e aviso ausente; ADM após PIN: aviso visível e confirmação única.
 - [x] Conferir destaque em desktop/celular e ciclo de bloqueio/confirmação com APIs fictícias; nenhum alerta real disparado ou confirmado.
 - [x] Build final aprovado após retirar arquivos públicos de QA; mesmos 52 diagnósticos TypeScript legados, nenhum novo.
 - [ ] Publicar a versão isolada para ativar o aviso na base operacional.

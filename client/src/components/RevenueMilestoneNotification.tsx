@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { Trophy } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useCompany } from "@/contexts/CompanyContext";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { APP_LOGO } from "@/const";
 import type { RevenueMilestoneCrossing } from "../../../server/revenueMilestone";
 
 // Somente identificadores opacos, nunca receita ou permissão. Cada aba possui seu token.
@@ -43,8 +45,11 @@ function dateInSaoPaulo(utc: string): string | null {
 /** Exclusivamente dentro da barreira ACTIVE, nunca em página pública ou KDS. */
 export default function RevenueMilestoneNotification({ userId }: { userId: string }) {
   const { companies, activeCompanyId, loading, switching, needsSelection } = useCompany();
+  const { user } = useAuth();
   // Filtro visual apenas. O backend revalida identidade e vínculos em cada operação.
-  const eligible = !loading && !switching && !needsSelection &&
+  // A identidade validada deve ser a mesma liberada pelo gate, com cargo ADM global.
+  const eligible = user?.id === userId && user.role === "admin" && user.blocked === false &&
+    !loading && !switching && !needsSelection &&
     (activeCompanyId === 1 || activeCompanyId === 2) &&
     [1, 2].every(id => companies.some(company => company.companyId === id && company.role === "admin"));
   return eligible ? <ActiveRevenueNotice key={userId} userId={userId} /> : null;
@@ -121,32 +126,44 @@ function ActiveRevenueNotice({ userId }: { userId: string }) {
   if (!viewToken || !notice || !Number.isFinite(Date.parse(notice.leaseExpiresAtUtc)) || Date.parse(notice.leaseExpiresAtUtc) <= Date.now()) return null;
   return (
     <section aria-label="Notificação de faturamento anual" role="status" aria-live="polite"
-      className="fixed bottom-4 right-4 z-40 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-background p-5 text-foreground shadow-lg">
-      <div className="flex items-start gap-3">
-        <Bell className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold leading-snug">{notice.title}</h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{notice.message}</p>
-          {notice.crossing && (
-            <div className="mt-3 rounded-lg bg-primary/5 p-3 text-sm">
-              <p className="text-xs font-semibold text-primary">{notice.crossing.heading}</p>
-              <p className="mt-1 break-words font-semibold">{notice.crossing.reference}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{notice.crossing.companyName} · {notice.crossing.channelName}</p>
-              <p className="mt-2 font-semibold">{notice.crossing.amountFormatted}</p>
-              {notice.crossing.saleDateUtc && <p className="mt-1 text-xs text-muted-foreground">Data da venda: {dateInSaoPaulo(notice.crossing.saleDateUtc)}</p>}
-              {notice.crossing.competenceDate && <p className="mt-1 text-xs text-muted-foreground">Competência: {notice.crossing.competenceDate.split("-").reverse().join("/")}</p>}
-              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">De {notice.crossing.beforeFormatted} para {notice.crossing.afterFormatted}</p>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{notice.crossing.attributionNote}</p>
-            </div>
-          )}
-          <p className="mt-3 text-sm font-medium">Acumulado: {notice.totalFormatted}</p>
-          {notice.crossing && <p className="mt-1 text-xs text-muted-foreground">Marco registrado em {dateInSaoPaulo(notice.observedAtUtc)} (Brasília).</p>}
-          <p className="mt-1 text-xs text-muted-foreground">Um marco construído a cada atendimento.</p>
-          {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
-          <Button size="sm" className="mt-4" onClick={() => { void acknowledge(); }} disabled={ack.isPending}>
-            {ack.isPending ? "Confirmando…" : "Entendido"}
-          </Button>
+      className="fixed bottom-4 right-4 z-40 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-2xl border border-[#d8d9c8] border-t-[3px] border-t-[#d59e15] bg-[#faf9f1] text-[#183f3d] shadow-xl">
+      <header className="flex items-center gap-3 bg-[linear-gradient(115deg,#114352,#285d45)] px-5 py-4 text-[#fffef4]">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#f6f4df] p-2">
+          <img src={APP_LOGO} alt="ABRWF" className="h-full w-full object-contain" />
         </div>
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#f0cf75]">
+            <Trophy className="h-3 w-3 shrink-0" aria-hidden="true" /> Marco ABRWF · 2026
+          </p>
+          <h2 className="mt-1 text-[17px] font-semibold leading-snug">{notice.title}</h2>
+        </div>
+      </header>
+      <div className="p-5">
+        <p className="text-sm leading-relaxed text-[#596c60]">{notice.message}</p>
+        <div className="mt-4">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#647361]">Acumulado em 2026</p>
+          <p className="mt-1 break-words text-[27px] font-semibold leading-tight tracking-tight text-[#114352]">{notice.totalFormatted}</p>
+        </div>
+        {notice.crossing && (
+          <div className="mt-4 rounded-xl border border-[#e4d8ae] bg-[#fffef8] p-3.5 text-sm">
+            <p className="text-[11px] font-semibold text-[#7d6221]">{notice.crossing.heading}</p>
+            <div className="mt-1.5 flex items-start justify-between gap-3">
+              <p className="min-w-0 break-words font-semibold text-[#194e48]">{notice.crossing.reference}</p>
+              <p className="shrink-0 font-semibold text-[#194e48]">{notice.crossing.amountFormatted}</p>
+            </div>
+            <p className="mt-1 text-xs text-[#617365]">{notice.crossing.companyName} · {notice.crossing.channelName}</p>
+            {notice.crossing.saleDateUtc && <p className="mt-2 text-xs text-[#617365]">Data da venda: {dateInSaoPaulo(notice.crossing.saleDateUtc)}</p>}
+            {notice.crossing.competenceDate && <p className="mt-2 text-xs text-[#617365]">Competência: {notice.crossing.competenceDate.split("-").reverse().join("/")}</p>}
+            <p className="mt-2 text-xs leading-relaxed text-[#617365]">De {notice.crossing.beforeFormatted} para {notice.crossing.afterFormatted}</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-[#6c7a69]">{notice.crossing.attributionNote}</p>
+          </div>
+        )}
+        {notice.crossing && <p className="mt-3 text-[11px] leading-relaxed text-[#617365]">Marco registrado em {dateInSaoPaulo(notice.observedAtUtc)} (Brasília).</p>}
+        <p className="mt-3 text-xs font-medium text-[#506a55]">Um marco construído a cada atendimento.</p>
+        {error && <p role="alert" className="mt-3 text-xs text-[#a12626]">{error}</p>}
+        <Button size="sm" className="mt-4 min-h-10 w-full bg-[#194e48] font-medium text-[#fffef4] shadow-none hover:bg-[#194e48] focus-visible:ring-[#d59e15] disabled:opacity-60" onClick={() => { void acknowledge(); }} disabled={ack.isPending}>
+          {ack.isPending ? "Confirmando…" : "Entendido"}
+        </Button>
       </div>
     </section>
   );

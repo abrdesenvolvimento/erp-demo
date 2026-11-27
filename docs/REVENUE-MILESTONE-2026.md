@@ -4,6 +4,8 @@
 
 Notificação discreta no ABRWF quando o faturamento combinado da **Adega Beira Rio (empresa 1)** e da **A Brasa (empresa 2)** atingir ou superar **R$ 1.000.000,00 em 2026**. Mantém o visual estático aprovado, sem card ou nova seção no Dashboard, confete ou animação comemorativa. O aviso agora destaca a venda/pedido apurada no cruzamento do acumulado, a empresa, o canal/plataforma armazenada, o valor, a data da venda e os totais imediatamente antes e depois dela.
 
+Personalização de 27/11: logo original ABRWF, cabeçalho azul-petróleo/verde estático, detalhe dourado e fundo creme; acumulado em destaque, venda/pedido em painel próprio e botão **Entendido** na largura do aviso. Layout conferido em desktop 1440×900 e celular 390×844. Não altera a campanha de aniversário, o Dashboard ou as transições do ERP.
+
 **O registro não depende de Gabriel ou outro administrador estar conectado.** Após concluir um lançamento regular (incluindo Delivery manual e A prazo), fechar uma comanda do Salão, concluir um pedido do importador iFood ou aprovar uma implantação de faturamento, o servidor consulta o marco e guarda seu primeiro snapshot. A checagem nativa é acionada pela operação, não por timer, processo do sandbox, impressão ou cron. A venda não é invalidada se o recurso opcional do aviso falhar.
 
 O aviso pendente é apresentado quando o administrador elegível entrar e desbloquear o ERP. Enquanto a sessão está ACTIVE e a aba visível, consulta a cada 30 segundos e ao recuperar foco/conexão. Essa consulta também pode recuperar uma detecção que falhou. Não prolonga a sessão, não substitui atividade humana e não expõe o financeiro ao KDS ou a usuários operacionais.
@@ -35,6 +37,8 @@ Se ocorrer falha da detecção nativa, o próximo evento ou a consulta protegida
 ## Permissões e PIN
 
 `poll` e `ack` continuam em `protectedProcedure`, com identidade, bloqueio, sessão individual e corte diário às 04h. O servidor exige administrador não bloqueado e vínculos administrativos reais nas duas empresas ativas, cobrindo todas as filiais ativas. Não confia em usuário, empresa, venda ou valor enviados pelo navegador para decidir o marco. A atribuição é calculada pelo servidor.
+
+A tela reforça essa proteção: exige cargo global **ADM** na identidade de `auth.me`, `blocked === false`, identidade igual à liberada pelo gate e vínculos ADM nas duas empresas. Usuário operacional não monta a consulta do aviso, mesmo que tenha vínculos empresariais marcados como ADM. A autorização de servidor já existia e foi preservada, sem alteração de cargo ou permissões dos usuários. O SQL real de autorização foi executado em banco isolado em memória com 17 testes de cargo, bloqueio, empresa inativa, vínculo faltante/não ADM e cobertura global/específica das filiais ativas.
 
 O detector nativo não depende da sessão de um administrador: executa somente no backend ao concluir uma operação já autorizada e **não devolve dados combinados ao operador**. A resposta das vendas e importações continua a mesma. Não utiliza `productionReadProcedure`, não amplia acesso financeiro KDS e não apresenta consolidado em páginas públicas ou terminais de produção.
 
@@ -70,8 +74,10 @@ A consulta CTE/window de atribuição foi executada no banco real somente por SE
 
 ## Validação e entrega
 
-**732 testes focados aprovados em 30 arquivos**, incluindo 43 testes novos do detector, integração com apresentação/recibos, precisão, concorrência CAS, registro sem administrador conectado, importação retroativa, implantações, cancelados/futuros/empresa 3, confirmação posterior em 2027, autorização, wrapper seguro e contratos dos hooks. Regressões de Consumo, plataforma, PIN, transições, importador e Salão incluídas. **Build final de produção aprovado**, após remoção dos dois arquivos públicos temporários de QA. Comparação normalizada de TypeScript confirmou os mesmos **52 diagnósticos legados**, nenhum adicionado ou removido.
+**759 testes focados aprovados em 31 arquivos**, incluindo 43 testes do detector, 25 testes UI e 17 testes do SQL real de autorização em memória, integração com apresentação/recibos, precisão, concorrência CAS, registro sem administrador conectado, importação retroativa, implantações, cancelados/futuros/empresa 3, confirmação posterior em 2027, autorização, wrapper seguro e contratos dos hooks. Regressões de Consumo, plataforma, PIN, transições, importador e Salão incluídas. **Build final de produção aprovado**, após remoção dos dois arquivos temporários de QA do projeto. Comparação normalizada de TypeScript confirmou os mesmos **52 diagnósticos legados**, nenhum adicionado ou removido.
 
 QA de navegador usa somente APIs fictícias: nenhum poll antes do PIN; destaque após desbloqueio; mesma montagem na navegação; uma confirmação e ausência após foco; ocultação no bloqueio e nenhum reaparecimento após novo desbloqueio. Capturas de desktop 1440×900 e celular 390×844 conferidas, com pedido e totais explicitamente simulados. A concorrência de banco foi testada em adaptador em memória; não se criaram vendas ou recibos reais. Impressão física não foi executada.
 
-A versão operacional depende de **salvar checkpoint e publicar**. Primeiro alcance e confirmação reais permanecem pendentes. Esta documentação e as evidências de QA não provam implantação ou entrega de aviso em produção.
+Na personalização, novo QA confirmou cargo operacional com vínculos ADM sem aviso e **zero polls financeiros**, ADM sem aviso antes do PIN, logo carregado após desbloqueio e uma única confirmação sem reaparecimento após foco. KDS permaneceu sem aviso. Não houve consulta financeira nem disparo/confirmação do marco real nesta rodada; a referência financeira acima mantém seu horário original.
+
+A ativação operacional depende de **publicação do checkpoint desta entrega**. Primeiro alcance e confirmação reais permanecem pendentes. Esta documentação e as evidências de QA não provam implantação ou entrega de aviso em produção.

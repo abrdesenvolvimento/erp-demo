@@ -10,6 +10,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: {module: ts.Modul
 const notice = {key:"key",title:"R$ 1 milhão em 2026!",message:"Adega e A Brasa",totalFormatted:"R$ 1.000.000,00",observedAtUtc:new Date().toISOString(),leaseExpiresAtUtc:new Date(Date.now()+120000).toISOString()};
 function harness(overrides: Record<string, unknown> = {}, displayed: unknown = notice, cryptoUnavailable = false) {
   const state = {companies:[{companyId:1,role:"admin"},{companyId:2,role:"admin"}],activeCompanyId:1,loading:false,switching:false,needsSelection:false,...overrides};
+  const authUser = Object.hasOwn(overrides, "authUser") ? overrides.authUser : {id:"qa-admin",role:"admin",blocked:false};
   const io = vi.fn();
   const useMutation = vi.fn(() => ({mutateAsync:io,isPending:false}));
   const captured: Record<string, any>[]=[];
@@ -23,9 +24,11 @@ function harness(overrides: Record<string, unknown> = {}, displayed: unknown = n
   const Component = new Function("require", "exports", `${compiled}\nreturn exports.default;`)((specifier:string)=>{
     if(specifier==="react")return mockReact;
     if(specifier==="react/jsx-runtime")return jsxRuntime;
-    if(specifier==="lucide-react")return {Bell:()=>null};
+    if(specifier==="lucide-react")return {Trophy:()=>null};
     if(specifier==="@/lib/trpc")return {trpc:{revenueMilestone:{poll:{useMutation},ack:{useMutation}}}};
     if(specifier==="@/contexts/CompanyContext")return {useCompany:()=>state};
+    if(specifier==="@/_core/hooks/useAuth")return {useAuth:()=>({user:authUser})};
+    if(specifier==="@/const")return {APP_LOGO:"/logo-abrwf.png"};
     if(specifier==="@/components/ui/button")return {Button:(props:any)=>{captured.push(props);return React.createElement("button",props,props.children);}};
     throw new Error(specifier);
   },{});
@@ -38,6 +41,15 @@ describe("aviso anual — componente real, hooks e transporte simulados",()=>{
   });
   it("renderiza notificação acessível com confirmação, sem card de Dashboard ou animação",()=>{
     const test=harness();const html=test.render();expect(html).toContain('aria-label="Notificação de faturamento anual"');expect(html).toContain('role="status"');expect(html).toContain("R$ 1.000.000,00");expect(html).toContain("Entendido");expect(html).not.toMatch(/animate-|confetti|Dashboard|Carregando tela/);expect(test.io).not.toHaveBeenCalled();
+  });
+  it.each(["user","operacional","consultor","garcom"])("cargo global %s não monta aviso nem consulta financeiro, mesmo sendo ADM nos vínculos empresariais",role=>{
+    const test=harness({authUser:{id:"qa-admin",role,blocked:false}});expect(test.render()).toBe("");expect(test.useMutation).not.toHaveBeenCalled();expect(test.io).not.toHaveBeenCalled();
+  });
+  it.each([null,undefined,{id:"other-admin",role:"admin",blocked:false},{id:"qa-admin",role:"admin",blocked:true},{id:"qa-admin",role:"admin"}])("identidade ausente, divergente ou bloqueada não monta consultas do aviso: %s",authUser=>{
+    const test=harness({authUser});expect(test.render()).toBe("");expect(test.useMutation).not.toHaveBeenCalled();expect(test.io).not.toHaveBeenCalled();
+  });
+  it("reaproveita logo ABRWF e paleta petróleo/verde/dourado com confirmação estática acessível",()=>{
+    const test=harness();const html=test.render();expect(html).toContain('alt="ABRWF"');expect(html).toContain('src="/logo-abrwf.png"');expect(html).toContain("Marco ABRWF · 2026");expect(html).toContain("#114352");expect(html).toContain("#d59e15");expect(html).toContain("#faf9f1");expect(html).toContain("Acumulado em 2026");expect(html).not.toMatch(/animate-|transition-|confetti/);expect(test.captured[0].className).toContain("min-h-10");expect(test.captured[0].className).toContain("w-full");
   });
   it("destaca pedido, empresa, canal, valor e acumulado antes/depois sem aumentar permissões",()=>{
     const crossing={heading:"Venda que completou o marco",reference:"Pedido 0203 · Venda #123",companyName:"Adega Beira Rio",channelName:"Delivery · 99Food",amountFormatted:"R$ 81,36",saleDateUtc:"2026-11-27T10:00:00.000Z",registeredAtUtc:"2026-11-27T10:01:00.000Z",competenceDate:null,beforeFormatted:"R$ 999.999,00",afterFormatted:"R$ 1.000.080,36",attributionNote:"Apurado pela ordem de registro no ERP."};
