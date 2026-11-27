@@ -147,6 +147,7 @@ function harness(initial = session(), path = "/seguranca", runner = new HookSche
       case "@/const": return { warmUpAndLogin: vi.fn(), isLoginInProgress: () => false };
       case "@/contexts/CompanyContext": return { useCompany: () => ({ activeCompanyId: state.company }) };
       case "./AnniversaryAccess": return { __esModule: true, default: pass, AccessPendingCard: () => React.createElement("button", { disabled: true }, "Acesse o ABRWF") };
+      case "./RevenueMilestoneNotification": return { __esModule: true, default: () => React.createElement("aside", { "data-revenue-notice": true }) };
       case "@/hooks/operatorSecurityRuntime": return runtime;
       case "@/hooks/useOperatorSecuritySignal": return {
         useOperatorSecuritySignal: (callback: any) => { signal = callback; }, broadcastOperatorSecurity: broadcast,
@@ -183,6 +184,24 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("production security components — executable mocked hooks/transport + React elements", () => {
+  it("revenue notice mounts only after ACTIVE hydration, hides on lock, never mounts in KDS", async () => {
+    const locked = harness(session({ state: "LOCKED" }));
+    await locked.runner.settle();
+    expect(locked.html()).not.toContain("data-revenue-notice");
+    locked.state.status = session();
+    locked.emit("unlocked");
+    await locked.runner.settle();
+    expect(locked.html()).toContain("data-revenue-notice");
+    locked.emit("lock");
+    await locked.runner.settle();
+    expect(locked.html()).not.toContain("data-revenue-notice");
+    locked.runner.dispose();
+    const kds = harness(session({ productionTerminal: { companyId: 1, name: "KDS" } }), "/salao/kds-cozinha");
+    await kds.runner.settle();
+    expect(kds.html()).not.toContain("data-revenue-notice");
+    expect(kds.html()).toContain("data-business");
+    kds.runner.dispose();
+  });
   it("ordinary status and policy/company invalidation preserve business/editor and do not hydrate again", async () => {
     const test = harness();
     await test.runner.settle();

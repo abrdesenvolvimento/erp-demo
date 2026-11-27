@@ -10,6 +10,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { warmUpAndLogin, isLoginInProgress } from "@/const";
 import { useCompany } from "@/contexts/CompanyContext";
 import AnniversaryAccess, { AccessPendingCard } from "./AnniversaryAccess";
+import RevenueMilestoneNotification from "./RevenueMilestoneNotification";
 import type { OperatorSessionState, OperatorSessionStatus } from "../../../shared/sessionSecurity";
 import {
   beginOperatorStatusCheck,
@@ -299,6 +300,8 @@ function ProtectedOperatorGate({ children, path }: { children: ReactNode; path: 
       // Server-paired KDS keep printing effects mounted even while hidden/inert.
       <div hidden={!active} inert={!active} aria-hidden={!active} style={active ? undefined : { display: "none" }}>{children}</div>
       : active ? <>{children}</> : null}
+    {active && !isProductionStationPath(path) && status?.user?.id &&
+      <RevenueMilestoneNotification key={status.user.id} userId={status.user.id} />}
     {!active && <AnniversaryAccess serverNow={status?.serverNow} company={identityReady ? status?.company : null}>
       <OperatorAccessForm key={signature} status={status} state={renderedState}
         unavailable={snapshot.unavailable || authHydrationError} onRecheck={recheck}

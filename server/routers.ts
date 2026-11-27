@@ -24,6 +24,7 @@ import { operatorSecurityRouter } from './routers/operatorSecurity';
 import { resolveOperatorStatus, revokeOperatorSession, revokeSessionsForUser } from './operatorSecurity';
 import { annualGoalsProgressProcedure } from './routers/goalsAnnual';
 import { consumptionRouter } from './routers/consumption';
+import { revenueMilestoneRouter } from './routers/revenueMilestone';
 
 function requireActiveCompanyId(activeCompanyId: number | undefined): number {
   if (!Number.isInteger(activeCompanyId) || !activeCompanyId || activeCompanyId < 1) {
@@ -52,6 +53,7 @@ export const appRouter = router({
   historicalRevenueAdjustments: historicalRevenueAdjustmentsRouter,
   operatorSecurity: operatorSecurityRouter,
   consumption: consumptionRouter,
+  revenueMilestone: revenueMilestoneRouter,
 
   auth: router({
     me: publicProcedure.query(async ({ ctx }) => {

@@ -1,8 +1,22 @@
 # ABRWF - Pendências e Melhorias
 
-**Última atualização:** 08/11/2026
+**Última atualização:** 27/11/2026
 
 ---
+
+## Prioridade atual — notificação de R$ 1 milhão em 2026
+
+- [x] Atualizar consulta somente leitura: R$ 998.180,98 em 27/11 às 07h31 Brasília; faltavam R$ 1.819,02.
+- [x] Definir aviso no ABRWF, sem card no Dashboard e sem envio externo pelo Manus.
+- [x] Criar migração estritamente aditiva de marco e confirmação por administrador; sem dados financeiros alterados.
+- [x] Concluir integração/testes de cálculo, permissão nas duas empresas/filiais, posse entre abas, PIN e confirmação idempotente: 629 testes focados e build aprovados; 52 diagnósticos TypeScript legados, sem novos.
+- [x] Conferir aviso em desktop/celular e ciclo de bloqueio/confirmação com APIs fictícias; remover QA público antes do build final. Controle real ARMED, zero recibos.
+- [ ] Publicar a versão isolada para ativar o aviso na base operacional.
+- [ ] Validar primeiro uso operacional após publicação; não simular alcance ou confirmação no banco real.
+
+Promoções (primeiro A Brasa) e melhorias Salão/KDS seguem preservadas no stash de 25/11/2026, não incluídas nesta prioridade. Histórico financeiro resolvido. Fechamento técnico de backup no checkpoint 80dbc0c7 preservado; aceitação operacional de cópia recente/protocolo publicado ainda depende da validação correspondente.
+
+Detalhes: `docs/REVENUE-MILESTONE-2026.md`.
 
 ## 📋 ESTRUTURA DA EQUIPE
 

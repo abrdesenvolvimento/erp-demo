@@ -1730,3 +1730,26 @@ export const backupHealthAlerts = mysqlTable("backupHealthAlerts", {
   createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
   finishedAt: timestamp("finishedAt", { fsp: 3 }),
 }, table => ({ createdIndex: index("backup_health_created_idx").on(table.createdAt) }));
+
+/** Marco financeiro informativo: não modifica vendas, estoque ou contabilidade. */
+export const annualRevenueMilestones = mysqlTable("annualRevenueMilestones", {
+  milestoneKey: varchar("milestoneKey", { length: 64 }).primaryKey(),
+  year: int("year").notNull(),
+  targetAmount: decimal("targetAmount", { precision: 18, scale: 2 }).notNull(),
+  status: mysqlEnum("status", ["ARMED", "REACHED"]).default("ARMED").notNull(),
+  observedTotal: decimal("observedTotal", { precision: 18, scale: 2 }),
+  breakdownJson: text("breakdownJson"),
+  reachedAt: timestamp("reachedAt", { fsp: 3 }),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
+});
+/** Uma confirmação por administrador; lease evita exibição simultânea em abas. */
+export const annualRevenueMilestoneReceipts = mysqlTable("annualRevenueMilestoneReceipts", {
+  milestoneKey: varchar("milestoneKey", { length: 64 }).notNull(),
+  userId: varchar("userId", { length: 64 }).notNull(),
+  claimToken: varchar("claimToken", { length: 36 }),
+  leaseUntil: timestamp("leaseUntil", { fsp: 3 }),
+  acknowledgedAt: timestamp("acknowledgedAt", { fsp: 3 }),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
+}, table => ({ receiptIdx: uniqueIndex("annual_revenue_receipt_user_idx").on(table.milestoneKey, table.userId) }));
