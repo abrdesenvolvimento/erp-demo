@@ -25,6 +25,7 @@ import { resolveOperatorStatus, revokeOperatorSession, revokeSessionsForUser } f
 import { annualGoalsProgressProcedure } from './routers/goalsAnnual';
 import { consumptionRouter } from './routers/consumption';
 import { revenueMilestoneRouter } from './routers/revenueMilestone';
+import { observeRevenueMilestoneSafely } from './revenueMilestoneDetection';
 
 function requireActiveCompanyId(activeCompanyId: number | undefined): number {
   if (!Number.isInteger(activeCompanyId) || !activeCompanyId || activeCompanyId < 1) {
@@ -1145,6 +1146,8 @@ export const appRouter = router({
           }
         }
         
+        // Sem dados combinados na resposta ao operador; falha do aviso não invalida a venda.
+        if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: 'SALE_CREATED', saleId: id });
         return { id, success: true };
       }),
     
@@ -1283,6 +1286,7 @@ export const appRouter = router({
           });
         }
         
+        if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: 'SALE_UPDATED', saleId });
         return { success: true, newTotal: finalAmount };
       }),
     

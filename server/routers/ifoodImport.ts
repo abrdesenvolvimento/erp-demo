@@ -15,6 +15,7 @@ import {
 import { eq, like, and, sql, desc, inArray } from "drizzle-orm";
 import { getNowInBrazil } from '../../shared/dateUtils';
 import { centsToNumber, normalizeIfoodOrderPricing } from "../ifoodPricing";
+import { observeRevenueMilestoneSafely } from "../revenueMilestoneDetection";
 
 // Constantes
 const IFOOD_CHANNEL_ID = 2; // Canal iFood/Delivery
@@ -952,6 +953,7 @@ export const ifoodImportRouter = router({
 
           importedCount++;
           totalValue += subtotal;
+          if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: "IFOOD_IMPORTED", saleId });
         } catch (error: any) {
           errors.push(`Pedido ${order.ifoodOrderCode}: ${error.message}`);
         }

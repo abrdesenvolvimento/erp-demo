@@ -6,13 +6,17 @@
 
 ## Prioridade atual — notificação de R$ 1 milhão em 2026
 
-- [x] Atualizar consulta somente leitura: R$ 998.180,98 em 27/11 às 07h31 Brasília; faltavam R$ 1.819,02.
-- [x] Definir aviso no ABRWF, sem card no Dashboard e sem envio externo pelo Manus.
+- [x] Atualizar consulta somente leitura: R$ 998.180,98 em 27/11 às 08h07 Brasília; faltavam R$ 1.819,02. Controle ARMED, zero recibos.
+- [x] Preservar aviso no ABRWF, sem card no Dashboard, estático e com confirmação individual.
 - [x] Criar migração estritamente aditiva de marco e confirmação por administrador; sem dados financeiros alterados.
-- [x] Concluir integração/testes de cálculo, permissão nas duas empresas/filiais, posse entre abas, PIN e confirmação idempotente: 629 testes focados e build aprovados; 52 diagnósticos TypeScript legados, sem novos.
-- [x] Conferir aviso em desktop/celular e ciclo de bloqueio/confirmação com APIs fictícias; remover QA público antes do build final. Controle real ARMED, zero recibos.
+- [x] Acrescentar destaque da venda/pedido, empresa, canal/plataforma armazenada, valor, data e acumulado antes/depois. Atribuição determinística pela ordem de registro, não por última data ou ID arbitrário; implantação identificada honestamente.
+- [x] Acionar detecção nativa após venda regular, fechamento Salão, importação individual iFood e aprovação de implantação, independente de administrador conectado. Snapshot v2 em JSON, sem migração adicional. Falha opcional não invalida operação; consulta protegida pode recuperar alcance.
+- [x] Validar cálculo, concorrência, registro sem administrador conectado, confirmação posterior em 2027, cobertura empresarial/filiais e regressões: 732 testes focados em 30 arquivos aprovados. SQL real CTE/window validado somente por SELECT.
+- [x] Conferir destaque em desktop/celular e ciclo de bloqueio/confirmação com APIs fictícias; nenhum alerta real disparado ou confirmado.
+- [x] Build final aprovado após retirar arquivos públicos de QA; mesmos 52 diagnósticos TypeScript legados, nenhum novo.
 - [ ] Publicar a versão isolada para ativar o aviso na base operacional.
 - [ ] Validar primeiro uso operacional após publicação; não simular alcance ou confirmação no banco real.
+- [ ] Caso Gabriel queira aviso fora do ERP: confirmar explicitamente destino (opção Manus no celular apresentada, ainda não escolhida). Nenhum envio externo/cron novo nesta versão.
 
 Promoções (primeiro A Brasa) e melhorias Salão/KDS seguem preservadas no stash de 25/11/2026, não incluídas nesta prioridade. Histórico financeiro resolvido. Fechamento técnico de backup no checkpoint 80dbc0c7 preservado; aceitação operacional de cópia recente/protocolo publicado ainda depende da validação correspondente.
 

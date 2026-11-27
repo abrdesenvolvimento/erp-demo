@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb } from "../db";
+import { detectRevenueMilestone } from "../revenueMilestoneDetection";
 import {
   ackRevenueMilestone,
   authorizeRevenueMilestoneAdministrator,
@@ -14,6 +15,7 @@ const viewInput = z.object({ viewToken: z.string().uuid() }).strict();
 const dependencies: RevenueMilestoneDependencies = {
   getDb,
   authorize: authorizeRevenueMilestoneAdministrator,
+  detect: (db, now) => detectRevenueMilestone(db, now, { kind: "RECOVERY" }),
 };
 
 function locallyEligible(user: { role: string; blocked: boolean }, activeCompanyId: number | undefined) {

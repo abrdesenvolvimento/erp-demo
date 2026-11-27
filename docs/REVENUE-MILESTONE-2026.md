@@ -2,41 +2,61 @@
 
 ## Escopo
 
-Notificação discreta dentro do ABRWF quando o faturamento combinado da **Adega Beira Rio (empresa 1)** e da **A Brasa (empresa 2)** atingir ou superar **R$ 1.000.000,00 no ano de 2026**. Não há card, indicador ou nova seção no Dashboard, confete, animação comemorativa, envio pelo Manus, e-mail ou push externo.
+Notificação discreta no ABRWF quando o faturamento combinado da **Adega Beira Rio (empresa 1)** e da **A Brasa (empresa 2)** atingir ou superar **R$ 1.000.000,00 em 2026**. Mantém o visual estático aprovado, sem card ou nova seção no Dashboard, confete ou animação comemorativa. O aviso agora destaca a venda/pedido apurada no cruzamento do acumulado, a empresa, o canal/plataforma armazenada, o valor, a data da venda e os totais imediatamente antes e depois dela.
 
-A checagem ocorre a cada 30 segundos enquanto uma sessão de gestão autorizada está ativa e a aba está visível, também ao recuperar foco/conexão. Não prolonga a sessão nem substitui atividade humana. Com o ERP fechado, bloqueado por PIN ou sem gestão autorizada conectada, não há monitor externo: a checagem acontece no próximo acesso elegível. O instante registrado é o da primeira consulta que observou o alcance, não a hora exata da venda que cruzou o limite.
+**O registro não depende de Gabriel ou outro administrador estar conectado.** Após concluir um lançamento regular (incluindo Delivery manual e A prazo), fechar uma comanda do Salão, concluir um pedido do importador iFood ou aprovar uma implantação de faturamento, o servidor consulta o marco e guarda seu primeiro snapshot. A checagem nativa é acionada pela operação, não por timer, processo do sandbox, impressão ou cron. A venda não é invalidada se o recurso opcional do aviso falhar.
+
+O aviso pendente é apresentado quando o administrador elegível entrar e desbloquear o ERP. Enquanto a sessão está ACTIVE e a aba visível, consulta a cada 30 segundos e ao recuperar foco/conexão. Essa consulta também pode recuperar uma detecção que falhou. Não prolonga a sessão, não substitui atividade humana e não expõe o financeiro ao KDS ou a usuários operacionais.
+
+**Não existe envio externo nesta versão.** A opção ABRWF + Manus no celular foi apresentada, mas não houve escolha explícita do destino. Nenhum `notifyOwner`, e-mail, push ou agendamento adicional foi integrado ou disparado. O aviso guardado no ERP não é uma promessa de notificação no celular com o app fechado.
 
 ## Base de cálculo
 
-Somente vendas `ACTIVE`, somadas por `sales.finalAmount`, e implantações/ajustes `APPROVED` de `historicalRevenueAdjustments.amount`. Cada fonte e empresa é agregada separadamente e somada em centavos inteiros (`BigInt`), sem multiplicar itens ou usar ponto flutuante.
+Somente vendas `ACTIVE`, por `sales.finalAmount`, e implantações/ajustes `APPROVED`, por `historicalRevenueAdjustments.amount`. Os valores DECIMAL são lidos como strings, validados e somados em centavos inteiros (`BigInt`), sem multiplicar itens novamente nem usar ponto flutuante.
 
-O ano é civil no fuso `America/Sao_Paulo`: vendas desde `2026-01-01 03:00:00` UTC até antes de `2027-01-01 03:00:00` UTC, limitadas ao instante observado. Ajustes usam a data de negócio de 2026 até o dia corrente de São Paulo. Vendas canceladas, rascunhos, anos anteriores, datas futuras, outras receitas e Consumo não contam.
+O ano é civil no fuso `America/Sao_Paulo`: vendas desde `2026-01-01 03:00:00` UTC até antes de `2027-01-01 03:00:00` UTC, limitadas ao instante observado. Ajustes usam a data de negócio de 2026 até o dia corrente de São Paulo. Cancelados, rascunhos, outros anos, datas futuras, outras empresas, outras receitas e Consumo não entram. Vendas internas de transferência entre empresas usam outra tabela e não são somadas como vendas externas ao consolidado.
+
+## Identificação da venda: critério auditável
+
+A atribuição não usa simplesmente a última `saleDate` ou o ID que chamou o detector. Uma consulta SQL consistente reúne as duas fontes e calcula o acumulado por **ordem de registro no ERP**: `sales.createdAt` e, para históricos, `approvedAt` com fallback `createdAt`. Em empate de timestamp, históricos vêm antes das vendas, seguidos do ID crescente dentro da fonte. O primeiro lançamento que leva o acumulado de abaixo do alvo para igual ou acima é o registro destacado. A interface informa **“Apurado pela ordem de registro no ERP.”**
+
+A mesma consulta fornece os totais das duas empresas e os acumulados antes/depois; uma pré-checagem agregada apenas evita a consulta de atribuição quando ainda falta faturamento. Não se mistura o total da pré-checagem com dados de uma leitura posterior. Alteração concorrente que elimine o cruzamento ou reduza o total válido abaixo do alvo não gera snapshot nessa leitura.
+
+O snapshot v2 guarda referência da venda/pedido, empresa, canal, plataforma explicitamente armazenada, valor, competência/data da venda, registro, acumulados e tipo da operação que acionou a observação. Não copia cliente, notas ou itens. Não infere iFood ou 99Food pelo número do pedido. Pedido antigo importado hoje mantém sua data antiga, enquanto **“Marco registrado em”** mostra a primeira observação do alcance no ERP. Se o registro de cruzamento for uma implantação, o título é **“Implantação que completou o marco”**, nunca uma venda inventada.
+
+### Limitações factuais
+
+A ordem acima é uma apuração determinística do conjunto financeiro válido observado, **não um log transacional da história de cada alteração**. Timestamps legados têm precisão de segundos; o desempate não prova qual transação concorrente terminou primeiro. Correções e importações retroativas anteriores ao alcance podem alterar qual registro aparece na reconstrução do acumulado. O horário de observação não deve ser apresentado como hora exata da transação que causou o cruzamento.
+
+Os fluxos existentes de venda regular/Salão/importador iFood usam várias gravações, não uma transação única por conclusão. Os novos hooks foram colocados após os passos de sucesso correspondentes; essa entrega não refatora sua atomicidade ou regras de estoque. O total continua usando `sales.status = ACTIVE`, conforme a base de faturamento aprovada. Escritas por scripts ou caminhos futuros não instrumentados podem ser detectadas na próxima operação instrumentada ou no próximo acesso elegível.
+
+Se ocorrer falha da detecção nativa, o próximo evento ou a consulta protegida poderá recuperar o alcance. Não há monitor externo contínuo nem garantia de gravação visual/exata sob falhas arbitrárias. Não se altera silenciosamente a venda para garantir sucesso de um aviso.
 
 ## Permissões e PIN
 
-Cada operação utiliza `protectedProcedure`, preservando identidade, bloqueio, sessão individual e corte diário às 04h. O servidor exige administrador não bloqueado e vínculos administrativos reais nas duas empresas ativas, cobrindo todas as filiais ativas de cada uma. Não confia em empresa, usuário ou valor enviado pelo navegador. Não utiliza `productionReadProcedure`, não amplia acesso KDS e não exibe consolidado em páginas públicas ou terminais de produção.
+`poll` e `ack` continuam em `protectedProcedure`, com identidade, bloqueio, sessão individual e corte diário às 04h. O servidor exige administrador não bloqueado e vínculos administrativos reais nas duas empresas ativas, cobrindo todas as filiais ativas. Não confia em usuário, empresa, venda ou valor enviados pelo navegador para decidir o marco. A atribuição é calculada pelo servidor.
 
-## Notificação única e confirmação
+O detector nativo não depende da sessão de um administrador: executa somente no backend ao concluir uma operação já autorizada e **não devolve dados combinados ao operador**. A resposta das vendas e importações continua a mesma. Não utiliza `productionReadProcedure`, não amplia acesso financeiro KDS e não apresenta consolidado em páginas públicas ou terminais de produção.
 
-O alcance do marco é registrado uma única vez por atualização condicional `ARMED → REACHED`, com snapshot durável. Uma queda posterior do faturamento por cancelamento não rearma o aviso.
+## Notificação única e confirmação posterior
 
-A confirmação é **individual por administrador elegível**. Cada um recebe uma notificação e clica em **Entendido**; após confirmação no servidor, o aviso não volta em novas navegações, logins, dispositivos ou abas daquele usuário. Confirmar para um administrador não apaga o aviso de outro.
+O alcance é registrado uma única vez por atualização condicional `ARMED → REACHED`, com fotografia durável do total e da atribuição. Uma queda posterior por cancelamento não rearma o aviso, não troca a venda destacada nem reescreve o snapshot. Fotografias v1 já registradas continuam aceitas, sem inventar atribuição retroativa.
 
-Uma posse temporária de 120 segundos, renovada pela checagem, impede que duas abas/dispositivos apresentem simultaneamente o aviso ao mesmo usuário. A interface oculta o aviso em aba invisível, no bloqueio, ao perder permissão ou ao expirar a posse. Se a aba fechar ou o usuário sair sem clicar em Entendido, a notificação permanece pendente e poderá reaparecer após expirar a posse. Isso evita considerar uma resposta de rede como prova de leitura.
+A confirmação é **individual por administrador**. Cada um recebe o aviso e clica em **Entendido**. Após confirmação no servidor, ele não volta em novas navegações, logins, dispositivos ou abas daquele usuário. Confirmar para Gabriel não apaga o aviso pendente para Ricardo, nem o inverso.
 
-Não existe garantia de entrega visual exatamente uma vez em falhas arbitrárias de navegador/rede: o compromisso é um registro de marco, uma confirmação idempotente por usuário e uma posse ativa por vez. Falha na confirmação é informada; não se registra leitura fictícia.
+A posse temporária de 120 segundos, renovada pela consulta, evita apresentação simultânea em duas abas/dispositivos do mesmo usuário. O aviso se oculta ao bloquear, perder permissão, ficar invisível ou expirar a posse. Fechar a aba ou sair sem clicar em Entendido não confirma leitura: ele continua pendente para o próximo acesso, após a posse anterior expirar. Em celular/viewport curta, há limite de altura com rolagem dentro do aviso, mantendo o botão acessível.
 
-A detecção só é executada em 2026. Um marco já registrado continua disponível para confirmação após a virada do ano, sem somar faturamento de 2027. Se não houve consulta elegível em 2026, não se inventa alcance retroativo.
+A detecção só ocorre em 2026. Um marco já registrado permanece disponível para confirmação após a virada, sem somar faturamento de 2027. Um marco ARMED não é forçado retroativamente em 2027.
 
-## Migração e dados
+## Dados e implantação
 
-Migração `drizzle/0014_annual_revenue_milestone.sql` apenas adiciona `annualRevenueMilestones` e `annualRevenueMilestoneReceipts`, mais a configuração real `ARMED` do marco. O gerador foi executado em escopo restrito porque o snapshot legado propunha alterações em `expenses`, canceladas e não aplicadas. Defaults de timestamps foram normalizados para `CURRENT_TIMESTAMP(3)` por compatibilidade MySQL/TiDB.
+A migração original `drizzle/0014_annual_revenue_milestone.sql` adicionou apenas `annualRevenueMilestones`, `annualRevenueMilestoneReceipts` e a configuração ARMED. A ampliação reutiliza `breakdownJson`; **não exige nova migração** e não escreve em vendas, estoques, históricos, metas, autorizações ou PINs. Apenas o primeiro snapshot do marco e os recibos de apresentação/confirmação podem ser gravados em uso real.
 
-Nenhuma venda, estoque, meta, ajuste histórico, autorização, PIN ou automação existente é modificada. Os rascunhos de Promoções/KDS permanecem separados no stash de 25/11/2026.
+Rascunhos de Promoções/KDS permanecem no stash de 25/11/2026. O checkpoint de backup `80dbc0c7` e sua automação/janela não foram alterados.
 
 ## Consulta real de referência
 
-Consulta somente leitura em 27/11/2026 às 07h31 de Brasília, executando o SQL real do motor sem chamar `poll` ou `ack`:
+Conferência somente leitura em **27/11/2026 às 08h07 de Brasília**, sem chamar detector, `poll` ou `ack`:
 
 | Empresa | Vendas válidas | Implantações aprovadas | Total de 2026 |
 |---|---:|---:|---:|
@@ -44,12 +64,14 @@ Consulta somente leitura em 27/11/2026 às 07h31 de Brasília, executando o SQL 
 | A Brasa | R$ 47.126,90 | R$ 1.476,93 | R$ 48.603,83 |
 | Consolidado | R$ 978.933,80 | R$ 19.247,18 | **R$ 998.180,98** |
 
-Faltavam **R$ 1.819,02**. Esses valores são um retrato daquela consulta, não uma promessa de valor atual na publicação. O cálculo da aplicação consulta novamente o banco. O controle real continuava `ARMED`, sem snapshot de alcance e com zero recibos; nenhum aviso real foi disparado ou confirmado. Gabriel Morais e Ricardo Pereira foram os administradores elegíveis na conferência dos vínculos atuais.
+Faltavam **R$ 1.819,02** nessa consulta. O controle estava ARMED, sem snapshot e com zero recibos; nenhum alerta real foi disparado ou confirmado. Gabriel Morais e Ricardo Pereira eram elegíveis pelos vínculos atuais. Os valores não são uma promessa para o instante da publicação.
 
-## Entrega
+A consulta CTE/window de atribuição foi executada no banco real somente por SELECT às 08h10: zero cruzamentos do alvo real, tipos DECIMAL como string e IDs numéricos confirmados. Uma consulta diagnóstica com alvo menor validou somente os tipos e o formato UTC de uma linha; não criou ou modificou marco e não representa uma venda real de R$1 milhão.
 
-Implementação concluída e pronta para checkpoint/publicação. A ativação na versão operacional depende de publicar o projeto. **629 testes focados aprovados em 23 arquivos**, incluindo limites exatos, ano/fuso, cancelados, ajustes, concorrência, posse/renovação/expiração, confirmação idempotente e permissões. Build de produção aprovado. Permanecem os 52 diagnósticos TypeScript preexistentes, sem novo diagnóstico nesta entrega.
+## Validação e entrega
 
-QA de navegador com todas as APIs fictícias confirmou zero consulta do marco antes do gate ativo, notificação após desbloqueio, montagem estável em navegação, ocultação no bloqueio, uma confirmação e ausência de repetição após novo desbloqueio. Capturas desktop 1440×900 e celular 390×844 conferidas. A concorrência SQL entre abas foi validada em adaptador de banco em memória; não foi simulada com recibos reais. A montagem/estado de impressão KDS foi coberta pela regressão da barreira, sem impressão física.
+**732 testes focados aprovados em 30 arquivos**, incluindo 43 testes novos do detector, integração com apresentação/recibos, precisão, concorrência CAS, registro sem administrador conectado, importação retroativa, implantações, cancelados/futuros/empresa 3, confirmação posterior em 2027, autorização, wrapper seguro e contratos dos hooks. Regressões de Consumo, plataforma, PIN, transições, importador e Salão incluídas. **Build final de produção aprovado**, após remoção dos dois arquivos públicos temporários de QA. Comparação normalizada de TypeScript confirmou os mesmos **52 diagnósticos legados**, nenhum adicionado ou removido.
 
-Os arquivos temporários de QA foram removidos do projeto antes do build final. O teste não criou vendas fictícias, não forçou `REACHED` nem confirmou o marco real. Primeiro alcance e confirmação operacionais continuam pendentes de uso real após publicação.
+QA de navegador usa somente APIs fictícias: nenhum poll antes do PIN; destaque após desbloqueio; mesma montagem na navegação; uma confirmação e ausência após foco; ocultação no bloqueio e nenhum reaparecimento após novo desbloqueio. Capturas de desktop 1440×900 e celular 390×844 conferidas, com pedido e totais explicitamente simulados. A concorrência de banco foi testada em adaptador em memória; não se criaram vendas ou recibos reais. Impressão física não foi executada.
+
+A versão operacional depende de **salvar checkpoint e publicar**. Primeiro alcance e confirmação reais permanecem pendentes. Esta documentação e as evidências de QA não provam implantação ou entrega de aviso em produção.

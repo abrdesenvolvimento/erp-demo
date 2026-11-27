@@ -2,6 +2,7 @@ import { z } from "zod";
 import { adminProcedure, protectedProcedure, router } from "../_core/trpc";
 import * as db from "../db";
 import { TRPCError } from "@trpc/server";
+import { observeRevenueMilestoneSafely } from "../revenueMilestoneDetection";
 
 const channelSchema = z.enum(["BALCAO", "DELIVERY", "A_PRAZO", "SALAO"]);
 const statusSchema = z.enum(["DRAFT", "APPROVED", "CANCELLED"]);
@@ -93,7 +94,10 @@ export const historicalRevenueAdjustmentsRouter = router({
   approveDrafts: adminProcedure
     .input(z.object({ ids: z.array(z.number().int().positive()).min(1) }))
     .mutation(async ({ input, ctx }) => {
-      return db.approveHistoricalRevenueAdjustments(input.ids, requireActiveCompanyId(ctx.activeCompanyId), ctx.user.id);
+      const companyId = requireActiveCompanyId(ctx.activeCompanyId);
+      const result = await db.approveHistoricalRevenueAdjustments(input.ids, companyId, ctx.user.id);
+      if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: "HISTORICAL_APPROVED" });
+      return result;
     }),
 
   cancelApproved: adminProcedure

@@ -39,6 +39,20 @@ describe("aviso anual — componente real, hooks e transporte simulados",()=>{
   it("renderiza notificação acessível com confirmação, sem card de Dashboard ou animação",()=>{
     const test=harness();const html=test.render();expect(html).toContain('aria-label="Notificação de faturamento anual"');expect(html).toContain('role="status"');expect(html).toContain("R$ 1.000.000,00");expect(html).toContain("Entendido");expect(html).not.toMatch(/animate-|confetti|Dashboard|Carregando tela/);expect(test.io).not.toHaveBeenCalled();
   });
+  it("destaca pedido, empresa, canal, valor e acumulado antes/depois sem aumentar permissões",()=>{
+    const crossing={heading:"Venda que completou o marco",reference:"Pedido 0203 · Venda #123",companyName:"Adega Beira Rio",channelName:"Delivery · 99Food",amountFormatted:"R$ 81,36",saleDateUtc:"2026-11-27T10:00:00.000Z",registeredAtUtc:"2026-11-27T10:01:00.000Z",competenceDate:null,beforeFormatted:"R$ 999.999,00",afterFormatted:"R$ 1.000.080,36",attributionNote:"Apurado pela ordem de registro no ERP."};
+    const test=harness({}, {...notice,observedAtUtc:"2026-11-27T11:00:00.000Z",crossing});const html=test.render();
+    for(const text of [crossing.heading,crossing.reference,crossing.companyName,crossing.channelName,crossing.amountFormatted,crossing.beforeFormatted,crossing.afterFormatted,crossing.attributionNote,"Data da venda: 27/11/2026, 07:00","Marco registrado em 27/11/2026, 08:00 (Brasília).","Entendido"]) expect(html).toContain(text);
+    expect(html).toContain("max-h-[calc(100dvh-2rem)]");expect(html).toContain("overflow-y-auto");expect(test.io).not.toHaveBeenCalled();expect(html).not.toMatch(/animate-|confetti|Carregando tela/);
+  });
+  it("não chama implantação histórica de venda e exibe competência sem data inventada",()=>{
+    const test=harness({}, {...notice,crossing:{heading:"Implantação que completou o marco",reference:"Implantação #12",companyName:"A Brasa",channelName:"Implantação de faturamento",amountFormatted:"R$ 500,00",saleDateUtc:null,competenceDate:"2026-08-24",registeredAtUtc:null,beforeFormatted:"R$ 999.900,00",afterFormatted:"R$ 1.000.400,00",attributionNote:"Apurado pela ordem de registro no ERP."}});
+    const html=test.render();expect(html).toContain("Implantação que completou o marco");expect(html).toContain("Competência: 24/08/2026");expect(html).not.toContain("Data da venda:");expect(test.io).not.toHaveBeenCalled();
+  });
+  it("metadados de pedido são texto, nunca HTML executável",()=>{
+    const test=harness({}, {...notice,crossing:{heading:"Venda que completou o marco",reference:'Pedido <script>alert(1)</script>',companyName:"A Brasa",channelName:"Salão",amountFormatted:"R$ 100,00",saleDateUtc:null,competenceDate:null,registeredAtUtc:null,beforeFormatted:"R$ 999.999,00",afterFormatted:"R$ 1.000.099,00",attributionNote:"Apurado pela ordem de registro no ERP."}});
+    expect(test.render()).toContain("&lt;script&gt;");expect(test.render()).not.toContain("<script>");
+  });
   it.each([null,{...notice,leaseExpiresAtUtc:"invalid"},{...notice,leaseExpiresAtUtc:new Date(Date.now()-1000).toISOString()}])("não exibe snapshot inexistente ou expirado %s",value=>{
     const test=harness({},value);expect(test.render()).toBe("");expect(test.io).not.toHaveBeenCalled();
   });

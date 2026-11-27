@@ -20,12 +20,28 @@ export interface RevenueMilestoneDependencies {
   getDb: () => PromiseLike<RevenueMilestoneDb | null | undefined>;
   authorize: (db: RevenueMilestoneDb, userId: string) => PromiseLike<boolean>;
   now?: () => Date;
+  /** Runtime detector also runs from sale completion; optional for legacy adapters. */
+  detect?: (db: RevenueMilestoneDb, now: Date) => PromiseLike<boolean>;
 }
 
 /** The userId comes exclusively from the authenticated server context, never RPC input. */
 export interface RevenueMilestoneRequest {
   userId: string;
   viewToken: string;
+}
+
+export interface RevenueMilestoneCrossing {
+  heading: string;
+  reference: string;
+  companyName: string;
+  channelName: string;
+  amountFormatted: string;
+  saleDateUtc: string | null;
+  competenceDate: string | null;
+  registeredAtUtc: string | null;
+  beforeFormatted: string;
+  afterFormatted: string;
+  attributionNote: string;
 }
 
 export interface RevenueMilestoneNotice {
@@ -35,6 +51,7 @@ export interface RevenueMilestoneNotice {
   totalFormatted: string;
   observedAtUtc: string;
   leaseExpiresAtUtc: string;
+  crossing?: RevenueMilestoneCrossing;
 }
 
 export interface RevenueMilestonePollResult {
@@ -66,7 +83,7 @@ function isRow(value: unknown): value is Row {
 }
 
 /** Supports direct adapter rows and mysql2 [rows, fields], rejecting malformed shapes. */
-function rowsFromResult(result: unknown): Row[] {
+export function rowsFromResult(result: unknown): Row[] {
   if (!Array.isArray(result)) throw new Error("Invalid query result");
   let rows: unknown[] = result;
   if (Array.isArray(result[0])) {
@@ -78,7 +95,7 @@ function rowsFromResult(result: unknown): Row[] {
   return rows;
 }
 
-function affectedRows(result: unknown): number {
+export function affectedRows(result: unknown): number {
   const header = Array.isArray(result) ? result[0] : result;
   if (!isRow(header) || (header.affectedRows !== 0 && header.affectedRows !== 1))
     throw new Error("Invalid affected-row result");
@@ -199,7 +216,7 @@ function sumRevenue(rows: Row[]) {
   return { company, adega, aBrasa, total: adega + aBrasa };
 }
 
-async function readControl(db: RevenueMilestoneDb): Promise<Row> {
+export async function readControl(db: RevenueMilestoneDb): Promise<Row> {
   const rows = rowsFromResult(await db.execute(sql`
     SELECT milestoneKey, year, CAST(targetAmount AS CHAR) AS targetAmount, status,
            CAST(observedTotal AS CHAR) AS observedTotal, breakdownJson, reachedAt
@@ -211,6 +228,34 @@ async function readControl(db: RevenueMilestoneDb): Promise<Row> {
       parseDecimalToCents(row.targetAmount) !== TARGET_CENTS || !["ARMED", "REACHED"].includes(String(row.status)))
     throw new Error("Invalid milestone configuration");
   return row;
+}
+
+function crossingFromSnapshot(value: unknown): RevenueMilestoneCrossing {
+  if (!isRow(value)) throw new Error("Invalid crossing snapshot");
+  const fields = ["heading", "reference", "companyName", "channelName", "amountFormatted", "beforeFormatted", "afterFormatted", "attributionNote"] as const;
+  for (const field of fields) {
+    if (typeof value[field] !== "string" || !value[field] || (value[field] as string).length > 200)
+      throw new Error("Invalid crossing snapshot");
+  }
+  const money = (formatted: unknown) => {
+    if (typeof formatted !== "string" || !/^(-?)R\$ (\d{1,3}(?:\.\d{3})*),\d{2}$/.test(formatted))
+      throw new Error("Invalid crossing amount");
+    return parseDecimalToCents(formatted.replace("R$ ", "").replaceAll(".", "").replace(",", "."));
+  };
+  const before = money(value.beforeFormatted), after = money(value.afterFormatted), amount = money(value.amountFormatted);
+  if (before >= TARGET_CENTS || after < TARGET_CENTS || before + amount !== after)
+    throw new Error("Invalid crossing arithmetic");
+  for (const field of ["saleDateUtc", "registeredAtUtc"] as const) {
+    const text = value[field];
+    if (text !== null && (typeof text !== "string" || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString() !== text))
+      throw new Error("Invalid crossing date");
+  }
+  if (value.competenceDate !== null && (typeof value.competenceDate !== "string" || !/^2026-\d{2}-\d{2}$/.test(value.competenceDate)))
+    throw new Error("Invalid crossing competence");
+  if (!["Venda que completou o marco", "Implantação que completou o marco"].includes(String(value.heading)) ||
+      !["Adega Beira Rio", "A Brasa"].includes(String(value.companyName)))
+    throw new Error("Invalid crossing identity");
+  return Object.fromEntries([...fields, "saleDateUtc", "registeredAtUtc", "competenceDate"].map(field => [field, value[field]])) as unknown as RevenueMilestoneCrossing;
 }
 
 function noticeFromControl(row: Row): Omit<RevenueMilestoneNotice, "leaseExpiresAtUtc"> {
@@ -232,6 +277,7 @@ function noticeFromControl(row: Row): Omit<RevenueMilestoneNotice, "leaseExpires
     message: "A Adega e a A Brasa atingiram juntas R$ 1.000.000,00 de faturamento em 2026.",
     totalFormatted: formatBrazilianReal(total),
     observedAtUtc: snapshot.observedAtUtc,
+    ...(snapshot.crossing === undefined ? {} : { crossing: crossingFromSnapshot(snapshot.crossing) }),
   };
 }
 
@@ -273,6 +319,11 @@ export async function pollRevenueMilestone(
   if (control.status === "ARMED") {
     // A reached 2026 snapshot remains receivable in later years; a new detection does not.
     if (period.year !== REVENUE_MILESTONE_YEAR) return { notice: null, finished: true };
+    if (deps.detect) {
+      await deps.detect(db, now);
+      control = await readControl(db);
+      if (control.status !== "REACHED") return { notice: null, finished: false };
+    } else {
     const revenue = sumRevenue(rowsFromResult(await db.execute(buildRevenueMilestoneRevenueQuery(period))));
     if (revenue.total < TARGET_CENTS) return { notice: null, finished: false };
     if (revenue.total > MAX_DECIMAL_18_2_CENTS) throw new Error("Milestone total exceeds DECIMAL(18,2)");
@@ -302,6 +353,7 @@ export async function pollRevenueMilestone(
     // Even the winning detector returns the authoritative persisted snapshot, never its local candidate.
     control = await readControl(db);
     if (control.status !== "REACHED") throw new Error("Milestone transition not confirmed");
+    }
   }
   const notice = noticeFromControl(control);
   affectedRows(await db.execute(sql`

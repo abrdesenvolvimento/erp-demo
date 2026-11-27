@@ -20,6 +20,7 @@ import { getNowInBrazil } from "../../shared/dateUtils";
 import { sendPushToCompany, savePushSubscription, removePushSubscription } from "../webPush";
 import { pushSubscriptions } from "../../drizzle/schema";
 import { notifyOwner } from "../_core/notification";
+import { observeRevenueMilestoneSafely } from "../revenueMilestoneDetection";
 
 // Throttle: avoid spamming admin with check-in notifications (max once per 10min per waiter)
 const waiterNotifyThrottle = new Map<string, number>();
@@ -972,6 +973,7 @@ export const salonRouter = router({
         .set({ status: "FREE" })
         .where(eq(salonTables.id, order.tableId));
 
+      if (input.companyId === 1 || input.companyId === 2) await observeRevenueMilestoneSafely({ kind: "SALON_CLOSED", saleId });
       return { success: true, saleId, totalAmount };
     }),
 
