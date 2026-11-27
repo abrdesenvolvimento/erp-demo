@@ -4,7 +4,18 @@
 
 ---
 
-## Prioridade atual — notificação de R$ 1 milhão em 2026
+## Prioridade atual — faixa azul-petróleo em Metas no celular
+
+- [x] Reproduzir a largura excedente com componentes reais e APIs fictícias: tabela comparativa ampliava documento para 471px no celular.
+- [x] Conter conteúdo absoluto/acessível no scroller local (`relative overflow-x-auto`), preservando tabela e acessibilidade.
+- [x] Fazer o fundo do body acompanhar o tema, preservando fallback e visual do login/PIN; permitir que o inset flex encolha no tablet (`min-w-0`).
+- [x] Validar em iframes novos de 320/393/768/1440px, com e sem metas e com PIN: largura do documento igual ao viewport útil; tabela mantém rolagem local.
+- [x] Aprovar 786 testes focados/35 arquivos e build final sem QA temporário; mesmos 52 diagnósticos TypeScript legados, nenhum novo.
+- [ ] Publicar esta correção isolada e confirmar a tela de Metas no iPhone do usuário.
+
+Diagnóstico e limites: `docs/METAS-MOBILE-LAYOUT.md`. Dados, aviso de faturamento, PIN e rascunhos Promoções/KDS preservados.
+
+## Notificação de R$ 1 milhão em 2026 — entrega preservada
 
 - [x] Atualizar consulta somente leitura: R$ 998.180,98 em 27/11 às 08h07 Brasília; faltavam R$ 1.819,02. Controle ARMED, zero recibos.
 - [x] Preservar aviso no ABRWF, sem card no Dashboard, estático e com confirmação individual.
@@ -16,6 +27,7 @@
 - [x] Reforçar somente ADM na tela pela identidade auth.me, cargo global, bloqueio e vínculos nas duas empresas; proteção backend preservada e SQL real validado com 17 testes em memória. QA operacional fictício: zero polls e aviso ausente; ADM após PIN: aviso visível e confirmação única.
 - [x] Conferir destaque em desktop/celular e ciclo de bloqueio/confirmação com APIs fictícias; nenhum alerta real disparado ou confirmado.
 - [x] Build final aprovado após retirar arquivos públicos de QA; mesmos 52 diagnósticos TypeScript legados, nenhum novo.
+- [x] Visual personalizado aprovado por Gabriel em 27/11 ("Ficou ótimo!"), checkpoint 38399816; preservado na correção de largura.
 - [ ] Publicar a versão isolada para ativar o aviso na base operacional.
 - [ ] Validar primeiro uso operacional após publicação; não simular alcance ou confirmação no banco real.
 - [ ] Caso Gabriel queira aviso fora do ERP: confirmar explicitamente destino (opção Manus no celular apresentada, ainda não escolhida). Nenhum envio externo/cron novo nesta versão.

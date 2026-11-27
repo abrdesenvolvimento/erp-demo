@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 const page = readFileSync(resolve(import.meta.dirname, "../client/src/pages/Metas.tsx"), "utf8");
 const chart = readFileSync(resolve(import.meta.dirname, "../client/src/components/metas/AnnualGoalChart.tsx"), "utf8");
 const comparison = readFileSync(resolve(import.meta.dirname, "../client/src/components/metas/GoalComparison.tsx"), "utf8");
+const html = readFileSync(resolve(import.meta.dirname, "../client/index.html"), "utf8");
+const sidebar = readFileSync(resolve(import.meta.dirname, "../client/src/components/ui/sidebar.tsx"), "utf8");
 
 describe("Metas — regressões do contrato de interface", () => {
   it("usa seleção de ano/mês para cartões e meses anteriores, sem progresso fixo no atual", () => {
@@ -44,6 +46,20 @@ describe("Metas — regressões do contrato de interface", () => {
     expect(chart).toContain('role="group"');
     expect(chart).toContain("Não iniciado");
     expect(chart).toContain("empresa ativa (todas as filiais)");
+  });
+  it("ancora conteúdo absoluto acessível à tabela rolável, sem ocultar o documento inteiro", () => {
+    expect(comparison).toContain('<div className="relative overflow-x-auto"><table');
+    expect(comparison).toContain('<caption className="sr-only">');
+    expect(comparison).toContain('className="sr-only"> (selecionado)</span>');
+    expect(comparison).not.toContain('overflow-x-hidden');
+  });
+  it("inset pode encolher em flex no tablet sem impor largura intrínseca ao documento", () => {
+    expect(sidebar).toContain('bg-background relative flex w-full min-w-0 flex-1 flex-col');
+  });
+  it("fundo global acompanha o tema após carregar CSS e mantém fallback e shell de acesso", () => {
+    expect(html).toContain('background: var(--background, #114352)');
+    expect(html).not.toContain('background: #114352; }');
+    expect(html).toContain('background:linear-gradient(118deg,#114352,#2f6d44)');
   });
   it("compara por ID do canal, inclui todos os canais nos períodos e trata futuros/sem meta", () => {
     expect(comparison).toContain("periods.flatMap");

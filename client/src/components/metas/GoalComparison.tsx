@@ -13,7 +13,7 @@ export function GoalComparison({ periods, loading, error }: Props) {
     <CardContent>{loading ? <p role="status" className="py-4 text-center text-sm text-muted-foreground">Carregando comparativo...</p>
       : error ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar todos os meses do comparativo.</p>
       : !channels.length ? <p className="py-4 text-sm text-muted-foreground">Nenhuma meta configurada nos três meses deste comparativo.</p>
-      : <div className="overflow-x-auto"><table className="w-full text-sm"><caption className="sr-only">Comparativo mensal de realizado, meta e atingimento</caption>
+      : <div className="relative overflow-x-auto"><table className="w-full text-sm"><caption className="sr-only">Comparativo mensal de realizado, meta e atingimento</caption>
         <thead><tr className="border-b"><th scope="col" className="py-2 pr-4 text-left font-medium text-muted-foreground">Canal</th>{periods.map(({ period }, index) => <th scope="col" key={`${period.year}-${period.month}`} className={`px-3 py-2 text-center font-medium ${index === 2 ? "text-primary" : "text-muted-foreground"}`}>{GOAL_MONTHS[period.month - 1].short}/{period.year}{index === 2 && <span className="sr-only"> (selecionado)</span>}</th>)}</tr></thead>
         <tbody>{channels.map(channel => <tr key={channel.channelId ?? "general"} className="border-b last:border-0"><th scope="row" className="py-3 pr-4 text-left font-medium">{channel.name}</th>{periods.map(({ period, data }) => {
           const goal = data?.goals.find(item => item.channelId === channel.channelId);
