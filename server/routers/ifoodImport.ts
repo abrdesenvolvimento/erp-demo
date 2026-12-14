@@ -12,14 +12,36 @@ import {
   saleItems,
   productMovements
 } from "../../drizzle/schema";
-import { eq, like, and, sql, desc, inArray } from "drizzle-orm";
+import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { getNowInBrazil } from '../../shared/dateUtils';
 import { centsToNumber, normalizeIfoodOrderPricing } from "../ifoodPricing";
 import { observeRevenueMilestoneSafely } from "../revenueMilestoneDetection";
+import { persistIfoodOrder } from "../ifoodImportPersistence";
 
 // Constantes
 const IFOOD_CHANNEL_ID = 2; // Canal iFood/Delivery
-const IFOOD_CUSTOMER_ID = null; // Sem cliente específico para iFood
+
+function requireCompanyId(companyId: number | undefined): number {
+  if (!Number.isSafeInteger(companyId) || !companyId || companyId <= 0) {
+    throw new Error("Selecione uma empresa antes de consultar ou importar pedidos iFood.");
+  }
+  return companyId;
+}
+
+// Legado: companyId NULL só é elegível com produto comprovado da empresa.
+function mappingCompanyScope(companyId: number) {
+  return sql`(${ifoodProductMappings.companyId} = ${companyId} OR
+    (${ifoodProductMappings.companyId} IS NULL AND EXISTS
+      (SELECT 1 FROM products AS ownedProduct WHERE ownedProduct.id = ${ifoodProductMappings.productId}
+       AND ownedProduct.companyId = ${companyId})))`;
+}
+
+async function assertProductOwnership(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, productId: number | null, companyId: number) {
+  if (productId === null) return;
+  const [product] = await db.select({ id: products.id }).from(products)
+    .where(and(eq(products.id, productId), eq(products.companyId, companyId))).limit(1);
+  if (!product) throw new Error("Produto não pertence à empresa ativa.");
+}
 
 /**
  * Normaliza SKU/EAN para garantir consistência na busca
@@ -76,7 +98,7 @@ export const ifoodImportRouter = router({
       if (!db) throw new Error("Database not available");
 
       const offset = (input.page - 1) * input.limit;
-      const companyId = ctx.activeCompanyId ?? 1;
+      const companyId = requireCompanyId(ctx.activeCompanyId);
       
       // 1. Buscar mapeamentos existentes (com leftJoin para nome do produto ABRWF)
       let mappingQuery = db.select({
@@ -93,9 +115,9 @@ export const ifoodImportRouter = router({
         updatedAt: ifoodProductMappings.updatedAt,
         productName: products.name,
       }).from(ifoodProductMappings)
-        .leftJoin(products, eq(ifoodProductMappings.productId, products.id));
+        .leftJoin(products, and(eq(ifoodProductMappings.productId, products.id), eq(products.companyId, requireCompanyId(ctx.activeCompanyId))));
       
-      const conditions = [];
+      const conditions = [mappingCompanyScope(companyId)];
       if (input.search) {
         const searchTerm = `%${input.search.toLowerCase()}%`;
         conditions.push(
@@ -113,7 +135,7 @@ export const ifoodImportRouter = router({
       // Count total mappings for pagination
       let countQuery = db.select({ count: sql<number>`COUNT(*)` })
         .from(ifoodProductMappings)
-        .leftJoin(products, eq(ifoodProductMappings.productId, products.id));
+        .leftJoin(products, and(eq(ifoodProductMappings.productId, products.id), eq(products.companyId, requireCompanyId(ctx.activeCompanyId))));
       if (conditions.length > 0) {
         countQuery = countQuery.where(and(...conditions)) as any;
       }
@@ -160,7 +182,7 @@ export const ifoodImportRouter = router({
           eq(products.companyId, companyId),
           sql`(LOWER(${products.name}) LIKE ${searchTerm} OR ${products.ean} LIKE ${searchTerm})`,
           // Excluir produtos que já têm mapeamento (evitar duplicatas)
-          sql`${products.id} NOT IN (SELECT COALESCE(productId, 0) FROM ifoodProductMappings WHERE productId IS NOT NULL)`
+          sql`${products.id} NOT IN (SELECT COALESCE(productId, 0) FROM ifoodProductMappings WHERE productId IS NOT NULL AND (companyId = ${companyId} OR (companyId IS NULL AND EXISTS (SELECT 1 FROM products AS ownedProduct WHERE ownedProduct.id = ifoodProductMappings.productId AND ownedProduct.companyId = ${companyId}))))`
         ))
         .orderBy(products.name)
         .limit(Math.max(0, input.limit - mappingResults.length));
@@ -213,7 +235,8 @@ export const ifoodImportRouter = router({
         productName: products.name,
         productEan: products.ean,
       }).from(ifoodProductMappings)
-        .leftJoin(products, eq(ifoodProductMappings.productId, products.id))
+        .leftJoin(products, and(eq(ifoodProductMappings.productId, products.id), eq(products.companyId, requireCompanyId(ctx.activeCompanyId))))
+        .where(mappingCompanyScope(requireCompanyId(ctx.activeCompanyId)))
         .orderBy(ifoodProductMappings.ifoodProductName);
 
       return mappings.map(m => ({
@@ -228,7 +251,7 @@ export const ifoodImportRouter = router({
   // Buscar produtos para vincular
   searchProducts: protectedProcedure
     .input(z.object({ search: z.string() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
@@ -243,6 +266,7 @@ export const ifoodImportRouter = router({
       .from(products)
       .where(and(
         eq(products.active, true),
+        eq(products.companyId, requireCompanyId(ctx.activeCompanyId)),
         sql`(LOWER(${products.name}) LIKE LOWER(${searchTerm}) OR ${products.ean} LIKE ${searchTerm})`
       ))
       .limit(20);
@@ -259,7 +283,7 @@ export const ifoodImportRouter = router({
         .from(productPrices)
         .where(and(
           inArray(productPrices.productId, productIds),
-          eq(productPrices.channelId, IFOOD_CHANNEL_ID)
+          eq(productPrices.channelId, IFOOD_CHANNEL_ID), eq(productPrices.companyId, requireCompanyId(ctx.activeCompanyId))
         ));
         pricesMap = Object.fromEntries(prices.map(p => [p.productId, p.price]));
       }
@@ -284,6 +308,9 @@ export const ifoodImportRouter = router({
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
+      const companyId = requireCompanyId(ctx.activeCompanyId);
+      await assertProductOwnership(db, input.productId, companyId);
+
       // Verificar se o mapeamento existe pelo SKU
       const [existing] = await db.select()
         .from(ifoodProductMappings)
@@ -291,6 +318,11 @@ export const ifoodImportRouter = router({
         .limit(1);
 
       if (existing) {
+        if (existing.companyId === null && existing.productId) {
+          await assertProductOwnership(db, existing.productId, companyId);
+        } else if (existing.companyId !== companyId) {
+          throw new Error("SKU iFood já registrado em outra empresa.");
+        }
         // Atualizar existente
         await db.update(ifoodProductMappings)
           .set({
@@ -299,7 +331,7 @@ export const ifoodImportRouter = router({
             situation: input.situation || existing.situation,
             updatedBy: ctx.user.id,
           })
-          .where(eq(ifoodProductMappings.ifoodSku, input.ifoodSku));
+          .where(and(eq(ifoodProductMappings.id, existing.id), mappingCompanyScope(companyId)));
       } else {
         // Criar novo
            await db.insert(ifoodProductMappings).values({
@@ -309,7 +341,7 @@ export const ifoodImportRouter = router({
           quantityMultiplier: input.quantityMultiplier ?? 1,
           situation: input.situation || "Manual",
           createdBy: ctx.user.id,
-          companyId: ctx.activeCompanyId ?? 1,
+          companyId: requireCompanyId(ctx.activeCompanyId),
         });
       }
       return { success: true };
@@ -326,6 +358,7 @@ export const ifoodImportRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
+      await assertProductOwnership(db, input.productId, requireCompanyId(ctx.activeCompanyId));
       await db.insert(ifoodProductMappings).values({
         ifoodSku: input.ifoodSku,
         ifoodProductName: input.ifoodProductName,
@@ -333,7 +366,7 @@ export const ifoodImportRouter = router({
         quantityMultiplier: input.quantityMultiplier ?? 1,
         situation: input.situation || "Manual",
         createdBy: ctx.user.id,
-        companyId: ctx.activeCompanyId ?? 1,
+        companyId: requireCompanyId(ctx.activeCompanyId),
       });
       return { success: true };
     }),
@@ -349,12 +382,14 @@ export const ifoodImportRouter = router({
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
+      await assertProductOwnership(db, input.productId, requireCompanyId(ctx.activeCompanyId));
+
       // Verificar se já existe preço para este produto/canal
       const existing = await db.select()
         .from(productPrices)
         .where(and(
           eq(productPrices.productId, input.productId),
-          eq(productPrices.channelId, input.channelId)
+          eq(productPrices.channelId, input.channelId), eq(productPrices.companyId, requireCompanyId(ctx.activeCompanyId))
         ))
         .limit(1);
 
@@ -376,7 +411,7 @@ export const ifoodImportRouter = router({
           })
           .where(and(
             eq(productPrices.productId, input.productId),
-            eq(productPrices.channelId, input.channelId)
+            eq(productPrices.channelId, input.channelId), eq(productPrices.companyId, requireCompanyId(ctx.activeCompanyId))
           ));
       } else {
         // Criar novo preço
@@ -384,14 +419,14 @@ export const ifoodImportRouter = router({
           productId: input.productId,
           channelId: input.channelId,
           price: newPriceStr,
-          companyId: ctx.activeCompanyId ?? 1,
+          companyId: requireCompanyId(ctx.activeCompanyId),
         });
       }
 
       // === AUDITORIA: Rastrear alteração de preço via divergência iFood ===
       try {
         await logPriceChange({
-          companyId: ctx.activeCompanyId ?? 1,
+          companyId: requireCompanyId(ctx.activeCompanyId),
           branchId: ctx.activeBranchId ?? 1,
           productId: input.productId,
           changeType: 'PRECO_VENDA',
@@ -445,16 +480,19 @@ export const ifoodImportRouter = router({
 
       // Buscar pedidos já importados
       const orderIds = orders.map((o: any) => o.id_pedido_ifood);
-      const importedOrders = await db.select({ ifoodOrderId: ifoodImportedOrders.ifoodOrderId })
+      const importedOrders = orderIds.length > 0 ? await db.select({ ifoodOrderId: ifoodImportedOrders.ifoodOrderId, companyId: ifoodImportedOrders.companyId })
         .from(ifoodImportedOrders)
-        .where(inArray(ifoodImportedOrders.ifoodOrderId, orderIds));
+        .where(inArray(ifoodImportedOrders.ifoodOrderId, orderIds)) : [];
+      if (importedOrders.some(order => order.companyId !== requireCompanyId(ctx.activeCompanyId))) {
+        throw new Error("Arquivo contém UUID iFood já registrado em outra empresa.");
+      }
       const importedSet = new Set(importedOrders.map(o => o.ifoodOrderId));
 
       // Buscar mapeamentos existentes (com normalização de SKU)
       const allSkus = [...new Set(items.map((i: any) => normalizeSku(i.sku)))];
       const mappings = await db.select()
         .from(ifoodProductMappings)
-        .where(inArray(ifoodProductMappings.ifoodSku, allSkus));
+        .where(and(inArray(ifoodProductMappings.ifoodSku, allSkus), mappingCompanyScope(requireCompanyId(ctx.activeCompanyId))));
       // Criar mapa com SKU normalizado como chave
       const mappingsMap = Object.fromEntries(mappings.map(m => [normalizeSku(m.ifoodSku), m]));
 
@@ -471,14 +509,14 @@ export const ifoodImportRouter = router({
         .from(productPrices)
         .where(and(
           inArray(productPrices.productId, productIds),
-          eq(productPrices.channelId, IFOOD_CHANNEL_ID)
+          eq(productPrices.channelId, IFOOD_CHANNEL_ID), eq(productPrices.companyId, requireCompanyId(ctx.activeCompanyId))
         ));
         pricesMap = Object.fromEntries(prices.map(p => [p.productId, parseFloat(p.price)]));
 
         // Buscar nomes dos produtos
         const prods = await db.select({ id: products.id, name: products.name })
           .from(products)
-          .where(inArray(products.id, productIds));
+          .where(and(inArray(products.id, productIds), eq(products.companyId, requireCompanyId(ctx.activeCompanyId))));
         productNamesMap = Object.fromEntries(prods.map(p => [p.id, p.name]));
       }
 
@@ -583,7 +621,7 @@ export const ifoodImportRouter = router({
           const lineTotal = centsToNumber(normalizedItem.lineTotalCents);
           const quantity = normalizedItem.quantity;
 
-          if (!mapping || !mapping.productId) {
+          if (!mapping || !mapping.productId || !productNamesMap[mapping.productId]) {
             // Sem mapeamento ou mapeamento sem productId = não localizado
             hasUnmapped = true;
             processedItems.push({
@@ -734,18 +772,20 @@ export const ifoodImportRouter = router({
 
       const allSkus = [...new Set(sourceItems.map((item: any) => normalizeSku(item.sku)))];
       const mappings = allSkus.length > 0
-        ? await db.select().from(ifoodProductMappings).where(inArray(ifoodProductMappings.ifoodSku, allSkus))
+        ? await db.select().from(ifoodProductMappings).where(and(inArray(ifoodProductMappings.ifoodSku, allSkus), mappingCompanyScope(requireCompanyId(ctx.activeCompanyId))))
         : [];
       const mappingsMap = Object.fromEntries(mappings.map(mapping => [normalizeSku(mapping.ifoodSku), mapping]));
       const productIds = mappings.flatMap(mapping => mapping.productId ? [mapping.productId] : []);
       const prices = productIds.length > 0
         ? await db.select({ productId: productPrices.productId, price: productPrices.price })
           .from(productPrices)
-          .where(and(inArray(productPrices.productId, productIds), eq(productPrices.channelId, IFOOD_CHANNEL_ID)))
+          .where(and(inArray(productPrices.productId, productIds), eq(productPrices.channelId, IFOOD_CHANNEL_ID), eq(productPrices.companyId, requireCompanyId(ctx.activeCompanyId))))
         : [];
       const pricesMap = Object.fromEntries(prices.map(price => [price.productId, Number(price.price)]));
 
-      const ordersToImport = input.orderIds.map(orderId => {
+      const companyId = requireCompanyId(ctx.activeCompanyId);
+      const branchId = ctx.activeBranchId ?? 1;
+      const prepareOrder = (orderId: string) => {
         const sourceOrder = sourceOrdersById.get(orderId);
         if (!sourceOrder) throw new Error(`Pedido iFood ${orderId} não está presente no arquivo de vendas.`);
 
@@ -794,12 +834,12 @@ export const ifoodImportRouter = router({
         return {
           ifoodOrderId: orderId,
           ifoodOrderCode: sourceOrder.codigo_do_pedido_no_ifood || orderId.slice(-8, -4).toUpperCase(),
-          orderDate: sourceOrder.inicio_da_entrega || sourceOrder.data_de_finalizacao_do_pedido || sourceOrder.dt_pedido,
+          orderDate: parseIfoodDate(sourceOrder.inicio_da_entrega || sourceOrder.data_de_finalizacao_do_pedido || sourceOrder.dt_pedido),
           totalValue: centsToNumber(pricing.officialTotalCents),
           paymentMethod: sourceOrder.forma_de_pagamento || sourceOrder.forma_pgto,
           items,
         };
-      });
+      };
 
       // Criar log de importação
       const now = getNowInBrazil();
@@ -810,7 +850,7 @@ export const ifoodImportRouter = router({
           importedAt: now,
           ordersFileName: "upload",
           itemsFileName: "upload",
-          totalOrders: ordersToImport.length,
+          totalOrders: input.orderIds.length,
           importedOrders: 0,
           skippedOrders: 0,
           ordersWithDivergence: 0,
@@ -818,7 +858,7 @@ export const ifoodImportRouter = router({
           status: "PROCESSING",
           errorMessage: null,
           createdBy: ctx.user.id,
-          companyId: ctx.activeCompanyId ?? 1,
+          companyId: requireCompanyId(ctx.activeCompanyId),
         });
         
         // Drizzle com MySQL retorna um array com o resultado do insert
@@ -844,118 +884,29 @@ export const ifoodImportRouter = router({
       }
 
       let importedCount = 0;
+      let alreadyImportedCount = 0;
+      let failedCount = 0;
       let totalValue = 0;
       const errors: string[] = [];
 
-      for (const order of ordersToImport) {
+      for (const orderId of input.orderIds) {
         try {
-          // Verificar se já foi importado
-          const [existing] = await db.select()
-            .from(ifoodImportedOrders)
-            .where(eq(ifoodImportedOrders.ifoodOrderId, order.ifoodOrderId))
-            .limit(1);
-
-          if (existing) {
-            continue; // Pular se já importado
-          }
-
-          // Os totais de linha foram normalizados no servidor contra o total
-          // oficial de itens; não multiplicar novamente valor de pacote/linha.
-          const subtotal = order.items.reduce((sum, item) => sum + item.lineTotal, 0);
-          if (Math.round(subtotal * 100) !== Math.round(order.totalValue * 100)) {
-            throw new Error("O total normalizado dos itens não confere com o total oficial do pedido.");
-          }
-
-          // Criar venda
-          const companyId = ctx.activeCompanyId ?? 1;
-          const branchId = ctx.activeBranchId ?? 1;
-          const [saleResult] = await db.insert(sales).values({
-            saleType: "DELIVERY",
-            deliveryPlatform: "IFOOD",
-            saleDate: parseIfoodDate(order.orderDate),
-            customerId: IFOOD_CUSTOMER_ID,
-            channelId: IFOOD_CHANNEL_ID,
-            platformOrderId: order.ifoodOrderCode,
-            subtotal: subtotal.toFixed(2),
-            discountAmount: "0.00",
-            surchargeAmount: "0.00",
-            finalAmount: subtotal.toFixed(2),
-            paymentMethod: "Pago na Plataforma",
-            notes: `Importado iFood - Pedido #${order.ifoodOrderCode}`,
-            status: "ACTIVE",
-            createdBy: ctx.user.id,
-            companyId,
-            branchId,
+          const result = await persistIfoodOrder(db, {
+            ifoodOrderId: orderId, companyId, branchId, userId: ctx.user.id, logId,
+            prepareOrder: () => prepareOrder(orderId),
           });
-          const saleId = saleResult.insertId;
-
-          // Criar itens da venda
-          for (const item of order.items) {
-            // Validar se o item tem productId válido
-            if (!item.productId) {
-              throw new Error(`Produto "${item.ifoodProductName}" não está mapeado no De/Para`);
-            }
-
-            await db.insert(saleItems).values({
-              saleId,
-              productId: item.productId,
-              quantity: item.quantity,
-              unitPrice: item.ifoodPrice.toFixed(2),
-              totalPrice: item.lineTotal.toFixed(2),
-              companyId,
-              branchId,
-            });
-
-            // Baixar estoque
-            await db.insert(productMovements).values({
-              productId: item.productId,
-              date: parseIfoodDate(order.orderDate),
-              type: "SAIDA",
-              quantity: (-item.quantity).toString(),
-              documentNumber: `IFOOD-${order.ifoodOrderCode}`,
-              userId: ctx.user.id,
-              notes: `Venda iFood #${order.ifoodOrderCode}`,
-              companyId,
-              branchId,
-            });
-
-            // Atualizar estoque do produto
-            await db.update(products)
-              .set({
-                currentStock: sql`${products.currentStock} - ${item.quantity}`,
-              })
-              .where(eq(products.id, item.productId));
-
-            // Registrar divergência de preço se houver
-            if (item.hasPriceDivergence && item.abrwfPrice) {
-              await db.insert(ifoodPriceDivergences).values({
-                ifoodOrderId: order.ifoodOrderId,
-                productId: item.productId,
-                ifoodProductName: item.ifoodProductName,
-                ifoodPrice: item.ifoodPrice.toFixed(2),
-                abrwfPrice: item.abrwfPrice.toFixed(2),
-                divergencePercent: item.divergencePercent?.toFixed(2) || "0",
-                companyId,
-                branchId,
-              });
-            }
+          if (result.status === "alreadyImported") {
+            alreadyImportedCount++;
+            continue;
           }
-
-          // Registrar pedido importado
-          await db.insert(ifoodImportedOrders).values({
-            ifoodOrderId: order.ifoodOrderId,
-            ifoodOrderCode: order.ifoodOrderCode,
-            saleId,
-            importLogId: logId,
-            companyId,
-            branchId,
-          });
-
           importedCount++;
-          totalValue += subtotal;
-          if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: "IFOOD_IMPORTED", saleId });
+          totalValue += result.totalValue;
+          // A transação já foi confirmada; nunca observar venda revertida.
+          if (companyId === 1 || companyId === 2) await observeRevenueMilestoneSafely({ kind: "IFOOD_IMPORTED", saleId: result.saleId });
         } catch (error: any) {
-          errors.push(`Pedido ${order.ifoodOrderCode}: ${error.message}`);
+          failedCount++;
+          const code = sourceOrdersById.get(orderId)?.codigo_do_pedido_no_ifood || orderId;
+          errors.push(`Pedido ${code}: ${error.message}`);
         }
       }
 
@@ -969,17 +920,19 @@ export const ifoodImportRouter = router({
       await db.update(ifoodImportLogs)
         .set({
           importedOrders: importedCount,
-          skippedOrders: ordersToImport.length - importedCount,
+          skippedOrders: alreadyImportedCount,
           totalValue: totalValue.toFixed(2),
           status: finalStatus,
           errorMessage: errors.length > 0 ? errors.join("; ") : null,
         })
-        .where(eq(ifoodImportLogs.id, logId));
+        .where(and(eq(ifoodImportLogs.id, logId), eq(ifoodImportLogs.companyId, companyId)));
 
       return {
-        success: true,
+        success: failedCount === 0,
         importedCount,
-        skipped: ordersToImport.length - importedCount,
+        alreadyImportedCount,
+        failedCount,
+        skipped: alreadyImportedCount,
         totalValue,
         errors,
       };
@@ -991,7 +944,7 @@ export const ifoodImportRouter = router({
       page: z.number().default(1),
       limit: z.number().default(20),
     }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
@@ -999,6 +952,7 @@ export const ifoodImportRouter = router({
 
       const logs = await db.select()
         .from(ifoodImportLogs)
+        .where(eq(ifoodImportLogs.companyId, requireCompanyId(ctx.activeCompanyId)))
         .orderBy(desc(ifoodImportLogs.importedAt))
         .limit(input.limit)
         .offset(offset);
@@ -1009,13 +963,13 @@ export const ifoodImportRouter = router({
   // Buscar detalhes de uma importação
   getImportDetails: adminProcedure
     .input(z.object({ logId: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
       const [log] = await db.select()
         .from(ifoodImportLogs)
-        .where(eq(ifoodImportLogs.id, input.logId))
+        .where(and(eq(ifoodImportLogs.id, input.logId), eq(ifoodImportLogs.companyId, requireCompanyId(ctx.activeCompanyId))))
         .limit(1);
 
       if (!log) {
@@ -1024,7 +978,7 @@ export const ifoodImportRouter = router({
 
       const orders = await db.select()
         .from(ifoodImportedOrders)
-        .where(eq(ifoodImportedOrders.importLogId, input.logId));
+        .where(and(eq(ifoodImportedOrders.importLogId, input.logId), eq(ifoodImportedOrders.companyId, requireCompanyId(ctx.activeCompanyId))));
 
       return {
         log,
@@ -1035,32 +989,43 @@ export const ifoodImportRouter = router({
   // Excluir importação (reverter vendas, itens, movimentações e registros)
   deleteImport: adminProcedure
     .input(z.object({ logId: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
       // Buscar log de importação
       const [log] = await db.select()
         .from(ifoodImportLogs)
-        .where(eq(ifoodImportLogs.id, input.logId))
+        .where(and(eq(ifoodImportLogs.id, input.logId), eq(ifoodImportLogs.companyId, requireCompanyId(ctx.activeCompanyId))))
         .limit(1);
 
       if (!log) {
         throw new Error("Log de importação não encontrado");
       }
 
+      if (log.status !== "SUCCESS" || log.errorMessage) {
+        throw new Error("Exclusão bloqueada: lote parcial, com erros ou em processamento exige revisão para preservar pedidos válidos.");
+      }
+
       // Buscar pedidos importados
       const importedOrders = await db.select()
         .from(ifoodImportedOrders)
-        .where(eq(ifoodImportedOrders.importLogId, input.logId));
+        .where(and(eq(ifoodImportedOrders.importLogId, input.logId), eq(ifoodImportedOrders.companyId, requireCompanyId(ctx.activeCompanyId))));
 
       if (importedOrders.length === 0) {
         // Apenas excluir o log se não houver pedidos
         await db.delete(ifoodImportLogs)
-          .where(eq(ifoodImportLogs.id, input.logId));
+          .where(and(eq(ifoodImportLogs.id, input.logId), eq(ifoodImportLogs.companyId, requireCompanyId(ctx.activeCompanyId))));
         return { success: true, deletedOrders: 0 };
       }
 
+      const orderCodes = importedOrders.flatMap(order => order.ifoodOrderCode ? [order.ifoodOrderCode] : []);
+      const conflictingOrders = orderCodes.length ? await db.select({ id: ifoodImportedOrders.id })
+        .from(ifoodImportedOrders).where(and(eq(ifoodImportedOrders.companyId, requireCompanyId(ctx.activeCompanyId)),
+          inArray(ifoodImportedOrders.ifoodOrderCode, orderCodes), sql`${ifoodImportedOrders.importLogId} <> ${input.logId}`)) : [];
+      if (orderCodes.length !== importedOrders.length || new Set(orderCodes).size !== orderCodes.length || conflictingOrders.length) {
+        throw new Error("Exclusão bloqueada: códigos curtos repetidos ou ausentes exigem revisão para preservar movimentações válidas.");
+      }
       let deletedCount = 0;
 
       for (const order of importedOrders) {
@@ -1068,7 +1033,7 @@ export const ifoodImportRouter = router({
           // Buscar itens da venda para reverter estoque
           const items = await db.select()
             .from(saleItems)
-            .where(eq(saleItems.saleId, order.saleId));
+            .where(and(eq(saleItems.saleId, order.saleId), eq(saleItems.companyId, requireCompanyId(ctx.activeCompanyId))));
 
           // Reverter estoque de cada item
           for (const item of items) {
@@ -1077,23 +1042,24 @@ export const ifoodImportRouter = router({
               .set({
                 currentStock: sql`${products.currentStock} + ${item.quantity}`,
               })
-              .where(eq(products.id, item.productId));
+              .where(and(eq(products.id, item.productId), eq(products.companyId, requireCompanyId(ctx.activeCompanyId))));
 
             // Excluir movimentação de estoque relacionada
             await db.delete(productMovements)
               .where(and(
                 eq(productMovements.productId, item.productId),
-                like(productMovements.documentNumber, `IFOOD-${order.ifoodOrderCode}%`)
+                eq(productMovements.documentNumber, `IFOOD-${order.ifoodOrderCode}`),
+                eq(productMovements.companyId, requireCompanyId(ctx.activeCompanyId))
               ));
           }
 
           // Excluir itens da venda
           await db.delete(saleItems)
-            .where(eq(saleItems.saleId, order.saleId));
+            .where(and(eq(saleItems.saleId, order.saleId), eq(saleItems.companyId, requireCompanyId(ctx.activeCompanyId))));
 
           // Excluir venda
           await db.delete(sales)
-            .where(eq(sales.id, order.saleId));
+            .where(and(eq(sales.id, order.saleId), eq(sales.companyId, requireCompanyId(ctx.activeCompanyId))));
         }
 
         deletedCount++;
@@ -1101,15 +1067,15 @@ export const ifoodImportRouter = router({
 
       // Excluir divergências de preço relacionadas
       await db.delete(ifoodPriceDivergences)
-        .where(eq(ifoodPriceDivergences.importLogId, input.logId));
+        .where(and(eq(ifoodPriceDivergences.importLogId, input.logId), eq(ifoodPriceDivergences.companyId, requireCompanyId(ctx.activeCompanyId))));
 
       // Excluir pedidos importados
       await db.delete(ifoodImportedOrders)
-        .where(eq(ifoodImportedOrders.importLogId, input.logId));
+        .where(and(eq(ifoodImportedOrders.importLogId, input.logId), eq(ifoodImportedOrders.companyId, requireCompanyId(ctx.activeCompanyId))));
 
       // Excluir log de importação
       await db.delete(ifoodImportLogs)
-        .where(eq(ifoodImportLogs.id, input.logId));
+        .where(and(eq(ifoodImportLogs.id, input.logId), eq(ifoodImportLogs.companyId, requireCompanyId(ctx.activeCompanyId))));
 
       return { success: true, deletedOrders: deletedCount };
     }),

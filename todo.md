@@ -1,10 +1,28 @@
 # ABRWF - Pendências e Melhorias
 
-**Última atualização:** 27/11/2026
+**Última atualização:** 14/12/2026
 
 ---
 
-## Prioridade atual — faixa azul-petróleo em Metas no celular
+## Correção prioritária — importação concorrente iFood de 14/12/2026
+
+- [x] Confirmar por leitura duas execuções sobrepostas dos lotes 5370001/5370002 na Adega: 107 pedidos únicos e 27 cópias excedentes.
+- [x] Obter autorização de Gabriel e revalidar UUID, vendas, itens, estoque e ausência de dependências financeiras/contábeis.
+- [x] Ensaiar saneamento transacional em MySQL isolado: 5 regressões aprovadas, inclusive rollback, repetição e preservação de outra empresa.
+- [x] Aplicar somente as 27 cópias: cancelamento auditável, 48 movimentos ESTORNO, 155 unidades retornadas em 34 produtos; R$ 921,73 removidos da receita ativa.
+- [x] Conferir por SELECT independente: 107 vendas canônicas/R$ 4.608,23, todos os itens, vínculos, movimentos originais e logs intactos; 28 auditorias.
+- [x] Preparar reserva UUID antes dos efeitos, transação por pedido, rollback e escopo empresarial, preservando mapeamentos legados somente por prova do produto.
+- [x] Reforçar guarda síncrona da tela e resultado parcial honesto sem apagar arquivos; 31 testes de handlers/classificação aprovados.
+- [x] Preservar normalização de preços; 10 testes focados existentes aprovados.
+- [x] Aprovar 14 testes backend reais em MySQL isolado, inclusive duas solicitações e oito transações concorrentes do mesmo UUID, rollback após estoque e isolamento empresarial; quatro rodadas aprovadas.
+- [x] Aprovar build e comparar os mesmos 52 diagnósticos TypeScript legados por local/código, sem novos nos arquivos desta entrega.
+- [x] Preparar contrato de publicação ausente na migração, preservando stack/comandos e logo original; 3 testes de configuração pública e build com placeholders preenchidos aprovados, sem incorporar segredos.
+- [x] Preparar versão da proteção futura para salvar no repositório gerenciado e espelhar GitHub, sem publicação automática.
+- [ ] Publicar a proteção transacional antes de novas importações simultâneas; não é necessário reimportar o lote saneado.
+
+Detalhes: `docs/IFOOD-CONCURRENCY-2026-12-14.md`. Saneamento já aplicado à base; código ainda depende de publicação. Nenhuma exclusão de lote completo, migração ou alteração de A Brasa, login/PIN, backup ou rascunhos Promoções/KDS.
+
+## Entrega preservada — faixa azul-petróleo em Metas no celular
 
 - [x] Reproduzir a largura excedente com componentes reais e APIs fictícias: tabela comparativa ampliava documento para 471px no celular.
 - [x] Conter conteúdo absoluto/acessível no scroller local (`relative overflow-x-auto`), preservando tabela e acessibilidade.

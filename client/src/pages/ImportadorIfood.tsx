@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,6 +54,46 @@ interface PreviewData {
   orders: ProcessedOrder[];
 }
 
+interface IfoodImportResult {
+  success: boolean;
+  importedCount: number;
+  skipped: number;
+  totalValue: number;
+  errors: string[];
+  alreadyImportedCount?: number;
+  failedCount?: number;
+}
+
+export function summarizeIfoodImportResult(result: IfoodImportResult, requestedCount: number) {
+  const imported = result.importedCount;
+  const alreadyImported = result.alreadyImportedCount ?? 0;
+  const failed = result.failedCount ?? result.errors.length;
+  // No retorno legado, skipped pode incluir falhas; não tratá-lo como duplicatas.
+  const unresolved = Math.max(0, requestedCount - imported - alreadyImported);
+  const hasFailures = !result.success || result.errors.length > 0 || failed > 0 || unresolved > 0;
+  const status = hasFailures ? (imported > 0 ? "PARTIAL" : "ERROR") : "SUCCESS";
+  const counts = [`${imported} pedido(s) importado(s)`];
+  if (result.alreadyImportedCount !== undefined) counts.push(`${alreadyImported} já importado(s)`);
+  if (result.failedCount !== undefined || result.errors.length > 0) counts.push(`${failed} com falha(s)`);
+  if (result.skipped > 0 && result.alreadyImportedCount === undefined) {
+    counts.push(`${result.skipped} não importado(s) (inclui ignorados ou falhas)`);
+  }
+  const summary = `${counts.join("; ")}.`;
+  const message = hasFailures
+    ? `${status === "PARTIAL" ? "Importação parcial" : "Importação não concluída"}: ${summary} Arquivos e seleção preservados. Confira o histórico e corrija as falhas antes de reimportar; alguns pedidos podem já ter sido importados.`
+    : `Importação concluída: ${summary}`;
+  return { status, message, imported, canClear: !hasFailures && requestedCount > 0 };
+}
+
+export function safeIfoodImportError(message: string | null | undefined) {
+  if (!message) return "Falha na importação. Confira o histórico antes de reimportar.";
+  // Erros de persistência podem conter SQL, parâmetros ou dados sensíveis.
+  if (/\b(sql|sqlstate|query|params|constraint|duplicate entry|ER_[A-Z_]+)\b|insert\s+into|delete\s+from|update\s+\S+\s+set|select[\s\S]+?\bfrom\b|(?:password|token|secret)\s*[:=]/i.test(message)) {
+    return "Falha ao gravar a importação. Consulte o suporte antes de reimportar.";
+  }
+  return message.length > 500 ? `${message.slice(0, 500)}…` : message;
+}
+
 export default function ImportadorIfood() {
   const [activeTab, setActiveTab] = useState("upload");
   const [ordersFile, setOrdersFile] = useState<File | null>(null);
@@ -62,6 +102,9 @@ export default function ImportadorIfood() {
   const [selectedOrders, setSelectedOrders] = useState<Set<string>>(new Set());
   const [isProcessing, setIsProcessing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  // Guarda síncrona compartilhada pelos dois handlers, somente nesta tela.
+  const importInFlightRef = useRef(false);
+  const [importOutcome, setImportOutcome] = useState<ReturnType<typeof summarizeIfoodImportResult> | null>(null);
 
   // Subtle header entrance animation state
   const [headerAnimated, setHeaderAnimated] = useState(false);
@@ -106,6 +149,9 @@ export default function ImportadorIfood() {
   const deleteImportMutation = trpc.ifoodImport.deleteImport.useMutation();
   
   const utils = trpc.useUtils();
+  const importBusy = isImporting || importOrdersMutation.isPending;
+  const processingBusy = isProcessing || processFilesMutation.isPending;
+  const inputLocked = importBusy || processingBusy;
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExportMappings = async () => {
@@ -143,6 +189,7 @@ export default function ImportadorIfood() {
 
   // Handlers
   const handleFileChange = (type: "orders" | "items") => (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (importInFlightRef.current || inputLocked) return;
     const file = e.target.files?.[0];
     if (file) {
       if (type === "orders") {
@@ -153,7 +200,7 @@ export default function ImportadorIfood() {
     }
   };
 
-  const handleProcessFiles = async () => {
+  const processFiles = async () => {
     if (!ordersFile || !itemsFile) {
       toast.error("Selecione os dois arquivos JSON");
       return;
@@ -186,7 +233,14 @@ export default function ImportadorIfood() {
     }
   };
 
+  const handleProcessFiles = async () => {
+    if (importInFlightRef.current || inputLocked) return;
+    setImportOutcome(null);
+    await processFiles();
+  };
+
   const handleImportOrders = async () => {
+    if (importInFlightRef.current || inputLocked) return;
     if (selectedOrders.size === 0) {
       toast.error("Selecione pelo menos um pedido para importar");
       return;
@@ -202,61 +256,64 @@ export default function ImportadorIfood() {
       return;
     }
 
+    await runImport([...selectedOrders], false);
+  };
+
+  const runImport = async (orderIds: string[], singleOrder: boolean) => {
+    if (importInFlightRef.current || inputLocked) return;
+    // Adquirir antes de setState e de qualquer await: cliques no mesmo render não passam.
+    importInFlightRef.current = true;
     setIsImporting(true);
+    setImportOutcome(null);
     try {
       if (!ordersFile || !itemsFile) {
-        throw new Error("Os arquivos originais precisam permanecer selecionados para validar a importação.");
+        toast.error("Os arquivos originais precisam permanecer selecionados para validar a importação.");
+        return;
       }
       
       const result = await importOrdersMutation.mutateAsync({
         ordersJson: await ordersFile.text(),
         itemsJson: await itemsFile.text(),
-        orderIds: [...selectedOrders],
+        orderIds,
       });
 
-      toast.success(`${result.importedCount} pedidos importados com sucesso!`);
-      
-      // Limpar estado
-      setPreviewData(null);
-      setSelectedOrders(new Set());
-      setOrdersFile(null);
-      setItemsFile(null);
-      setActiveTab("historico");
-      
-      // Atualizar histórico
-      utils.ifoodImport.listImportHistory.invalidate();
-    } catch (error: any) {
-      toast.error(error.message || "Erro ao importar pedidos");
+      const outcome = summarizeIfoodImportResult(result, orderIds.length);
+      setImportOutcome(outcome);
+      if (outcome.status === "PARTIAL") toast.warning(outcome.message);
+      else if (outcome.status === "ERROR") toast.error(outcome.message);
+      else if (outcome.imported === 0) toast.info(outcome.message);
+      else toast.success(outcome.message);
+
+      if (outcome.canClear) {
+        if (singleOrder) {
+          // Atualizar preview apenas quando o pedido foi resolvido sem falhas.
+          await processFiles();
+        } else {
+          setPreviewData(null);
+          setSelectedOrders(new Set());
+          setOrdersFile(null);
+          setItemsFile(null);
+          setActiveTab("historico");
+        }
+      }
+    } catch {
+      const message = "Não foi possível confirmar a importação. Arquivos e seleção preservados. Confira o histórico antes de tentar novamente; alguns pedidos podem já ter sido importados.";
+      setImportOutcome({ status: "ERROR", message, imported: 0, canClear: false });
+      toast.error(message);
     } finally {
+      // Também atualizar o histórico em falha de transporte, sem mascarar o resultado.
+      void utils.ifoodImport.listImportHistory.invalidate().catch(() => {});
+      importInFlightRef.current = false;
       setIsImporting(false);
     }
   };
 
   const handleImportSingleOrder = async (order: ProcessedOrder) => {
-    setIsImporting(true);
-    try {
-      if (!ordersFile || !itemsFile) {
-        throw new Error("Os arquivos originais precisam permanecer selecionados para validar a importação.");
-      }
-      const result = await importOrdersMutation.mutateAsync({
-        ordersJson: await ordersFile.text(),
-        itemsJson: await itemsFile.text(),
-        orderIds: [order.ifoodOrderId],
-      });
-      toast.success(`${result.importedCount} pedido(s) importado(s) com sucesso!`);
-      // Reprocessar arquivos para atualizar preview
-      if (ordersFile && itemsFile) {
-        await handleProcessFiles();
-      }
-      utils.ifoodImport.listImportHistory.invalidate();
-    } catch (error: any) {
-      toast.error(error.message || "Erro ao importar pedido");
-    } finally {
-      setIsImporting(false);
-    }
+    await runImport([order.ifoodOrderId], true);
   };
 
   const handleSelectOrder = (orderId: string, checked: boolean) => {
+    if (importInFlightRef.current || inputLocked) return;
     const newSelected = new Set(selectedOrders);
     if (checked) {
       newSelected.add(orderId);
@@ -267,6 +324,7 @@ export default function ImportadorIfood() {
   };
 
   const handleSelectAll = (checked: boolean) => {
+    if (importInFlightRef.current || inputLocked) return;
     if (checked && previewData) {
       // Selecionar apenas pedidos que podem ser importados (ready ou price_divergence)
       const importable = previewData.orders
@@ -279,6 +337,7 @@ export default function ImportadorIfood() {
   };
 
   const handleSaveMapping = async (productId: number) => {
+    if (importInFlightRef.current || inputLocked) return;
     if (!editingMapping) return;
 
     try {
@@ -299,6 +358,7 @@ export default function ImportadorIfood() {
   };
 
   const handleCreateNewMapping = async () => {
+    if (importInFlightRef.current || inputLocked) return;
     if (!editingMapping || !newMappingSku.trim()) {
       toast.error("Informe o SKU/EAN do produto no iFood");
       return;
@@ -424,6 +484,12 @@ export default function ImportadorIfood() {
           </div>
         </div>
 
+        {importOutcome && (
+          <p role={importOutcome.canClear ? "status" : "alert"} className={importOutcome.status === "SUCCESS" ? "text-sm text-green-700" : "text-sm text-amber-800"}>
+            {importOutcome.message}
+          </p>
+        )}
+
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="bg-gray-100/80 p-1">
             <TabsTrigger value="upload" className="flex items-center gap-2 data-[state=active]:bg-white data-[state=active]:text-[#EA1D2C] data-[state=active]:shadow-sm">
@@ -475,6 +541,7 @@ export default function ImportadorIfood() {
                       accept=".json"
                       className="hidden"
                       onChange={handleFileChange("orders")}
+                      disabled={inputLocked}
                     />
                   </div>
                 </CardContent>
@@ -512,6 +579,7 @@ export default function ImportadorIfood() {
                       accept=".json"
                       className="hidden"
                       onChange={handleFileChange("items")}
+                      disabled={inputLocked}
                     />
                   </div>
                 </CardContent>
@@ -522,7 +590,7 @@ export default function ImportadorIfood() {
               <Button
                 size="lg"
                 onClick={handleProcessFiles}
-                disabled={!ordersFile || !itemsFile || isProcessing}
+                disabled={!ordersFile || !itemsFile || inputLocked}
                 className="bg-[#EA1D2C] hover:bg-[#C8101E] text-white shadow-md"
               >
                 {isProcessing ? (
@@ -589,7 +657,7 @@ export default function ImportadorIfood() {
                           variant="outline"
                           size="sm"
                           onClick={handleProcessFiles}
-                          disabled={!ordersFile || !itemsFile || isProcessing}
+                          disabled={!ordersFile || !itemsFile || inputLocked}
                           className="border-gray-300 hover:border-[#EA1D2C]/50 hover:text-[#EA1D2C]"
                         >
                           {isProcessing ? (
@@ -601,13 +669,11 @@ export default function ImportadorIfood() {
                           )}
                         </Button>
                         <Button
-                          onClick={() => {
-                            handleImportOrders();
-                          }}
-                          disabled={selectedOrders.size === 0 || isImporting}
+                          onClick={handleImportOrders}
+                          disabled={selectedOrders.size === 0 || inputLocked}
                           className="bg-[#EA1D2C] hover:bg-[#C8101E] text-white shadow-sm"
                         >
-                          {isImporting ? (
+                          {importBusy ? (
                             <>
                               <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Importando...
                             </>
@@ -628,6 +694,7 @@ export default function ImportadorIfood() {
                             <Checkbox
                               checked={selectedOrders.size > 0 && selectedOrders.size === previewData.orders.filter(o => o.status === "ready" || o.status === "price_divergence").length}
                               onCheckedChange={handleSelectAll}
+                              disabled={inputLocked}
                             />
                           </TableHead>
                           <TableHead>Pedido</TableHead>
@@ -645,7 +712,7 @@ export default function ImportadorIfood() {
                               <Checkbox
                                 checked={selectedOrders.has(order.ifoodOrderId)}
                                 onCheckedChange={(checked) => handleSelectOrder(order.ifoodOrderId, checked as boolean)}
-                                disabled={order.status !== "ready" && order.status !== "price_divergence"}
+                                disabled={inputLocked || (order.status !== "ready" && order.status !== "price_divergence")}
                               />
                             </TableCell>
                             <TableCell className="font-mono">#{order.ifoodOrderCode}</TableCell>
@@ -673,13 +740,11 @@ export default function ImportadorIfood() {
                                 <Button
                                   type="button"
                                   size="sm"
-                                  onClick={() => {
-                                    handleImportSingleOrder(order);
-                                  }}
-                                  disabled={isImporting}
+                                  onClick={() => handleImportSingleOrder(order)}
+                                  disabled={inputLocked}
                                   className="bg-[#EA1D2C] hover:bg-[#C8101E] text-white text-xs h-7 px-3"
                                 >
-                                  {isImporting ? <Loader2 className="w-3 h-3 animate-spin" /> : "Importar"}
+                                  {importBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : "Importar"}
                                 </Button>
                               )}
                               {order.status === "missing_product" && (
@@ -687,6 +752,7 @@ export default function ImportadorIfood() {
                                   size="sm"
                                   variant="outline"
                                   className="text-[#EA1D2C] border-[#EA1D2C]/30 hover:bg-[#EA1D2C]/5 text-xs h-7 px-3"
+                                  disabled={inputLocked}
                                   onClick={() => {
                                     // Abrir modal de De/Para para o primeiro item não mapeado
                                     const unmappedItem = order.items.find(i => !i.isMapped);
@@ -706,6 +772,7 @@ export default function ImportadorIfood() {
                                   size="sm"
                                   variant="outline"
                                   className="text-amber-600 border-amber-300 hover:bg-amber-50 text-xs h-7 px-3"
+                                  disabled={inputLocked}
                                   onClick={() => {
                                     const divergentItems = order.items.filter(i => i.hasPriceDivergence);
                                     setDivergenceModal({ order, items: divergentItems });
@@ -935,19 +1002,25 @@ export default function ImportadorIfood() {
                     {historyQuery.data?.map((log) => (
                       <TableRow key={log.id}>
                         <TableCell>{formatDate(log.importedAt?.toString() || "")}</TableCell>
-                        <TableCell>{log.importedOrders} pedidos</TableCell>
+                        <TableCell>
+                          <p>{log.importedOrders ?? 0} importado(s) de {log.totalOrders ?? 0}</p>
+                          <p className="text-xs text-muted-foreground">{log.skippedOrders ?? 0} não importado(s) (ignorados ou falhas)</p>
+                        </TableCell>
                         <TableCell>{formatCurrency(Number(log.totalValue || 0))}</TableCell>
                         <TableCell>
-                          <Badge className={log.status === "SUCCESS" ? "bg-[#50A773] hover:bg-[#50A773]/90" : "bg-[#EA1D2C] hover:bg-[#EA1D2C]/90"}>
-                            {log.status === "SUCCESS" ? "Sucesso" : log.status}
+                          <Badge className={log.status === "SUCCESS" ? "bg-[#50A773] hover:bg-[#50A773]/90" : log.status === "PARTIAL" ? "bg-amber-500 hover:bg-amber-500/90" : "bg-[#EA1D2C] hover:bg-[#EA1D2C]/90"}>
+                            {log.status === "SUCCESS" ? "Sucesso" : log.status === "PARTIAL" ? "Parcial" : log.status === "ERROR" ? "Erro" : "Processando"}
                           </Badge>
+                          {(log.errorMessage || log.status === "PARTIAL" || log.status === "ERROR") && (
+                            <p className="mt-1 max-w-md text-xs whitespace-pre-wrap break-words">{safeIfoodImportError(log.errorMessage)}</p>
+                          )}
                         </TableCell>
                         <TableCell className="text-right">
                           <Button
                             variant="destructive"
                             size="sm"
                             type="button"
-                            disabled={deletingImport}
+                            disabled={deletingImport || inputLocked}
                             onClick={() => setDeleteConfirmModal({ logId: log.id, ordersCount: log.importedOrders || 0 })}
                           >
                             {deletingImport ? (
@@ -1023,9 +1096,10 @@ export default function ImportadorIfood() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={updatingPrice}
+                                disabled={updatingPrice || inputLocked}
                                 className="whitespace-nowrap text-xs px-2 py-1 h-7"
                                 onClick={async () => {
+                                if (importInFlightRef.current || inputLocked) return;
                                 setUpdatingPrice(true);
                                 try {
                                   const result = await updateChannelPriceMutation.mutateAsync({
@@ -1140,7 +1214,7 @@ export default function ImportadorIfood() {
                   </Button>
                   <Button 
                     onClick={handleCreateNewMapping}
-                    disabled={!newMappingSku.trim()}
+                    disabled={!newMappingSku.trim() || inputLocked}
                     className="bg-blue-600 hover:bg-blue-700"
                   >
                     <Package className="w-4 h-4 mr-2" />
@@ -1162,7 +1236,7 @@ export default function ImportadorIfood() {
                   <Input type="number" min="1" max="100" value={mappingQuantityMultiplier} onChange={(e) => setMappingQuantityMultiplier(e.target.value)} />
                   <p className="text-xs text-muted-foreground">Ex.: um SKU de “Combo 6” que aponta para a unidade deve usar multiplicador 6.</p>
                   {editingMapping.productId && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => handleSaveMapping(editingMapping.productId)}>
+                    <Button type="button" variant="outline" size="sm" disabled={inputLocked} onClick={() => handleSaveMapping(editingMapping.productId)}>
                       Salvar multiplicador
                     </Button>
                   )}
@@ -1202,6 +1276,7 @@ export default function ImportadorIfood() {
                             key={product.id}
                             className="w-full p-3 text-left hover:bg-muted transition-colors"
                             onClick={() => handleSaveMapping(product.id)}
+                            disabled={inputLocked}
                           >
                             <p className="font-medium">{product.name}</p>
                             <p className="text-sm text-muted-foreground">
@@ -1249,8 +1324,9 @@ export default function ImportadorIfood() {
               </Button>
               <Button
                 variant="destructive"
-                disabled={deletingImport}
+                disabled={deletingImport || inputLocked}
                 onClick={async () => {
+                  if (importInFlightRef.current || inputLocked) return;
                   if (!deleteConfirmModal) return;
                   setDeletingImport(true);
                   try {
